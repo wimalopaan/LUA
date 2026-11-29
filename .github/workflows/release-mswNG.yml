@@ -1,0 +1,91 @@
+name: Release mswNG
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - SCRIPTS/LIB/mswNG/app.lua
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      SCRIPT_DIR: SCRIPTS/LIB/mswNG
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect script version change
+        id: version
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_pattern='s/^[[:space:]]*local[[:space:]]+app[[:space:]]*=[[:space:]]*\{[[:space:]]*version[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*,.*$/\1/p'
+          version=$(sed -nE "$version_pattern" "$SCRIPT_DIR/app.lua")
+          if [[ ! "$version" =~ ^[0-9]+$ ]]; then
+            echo "::error::Cannot read a single numeric app.version from $SCRIPT_DIR/app.lua"
+            exit 1
+          fi
+
+          previous=""
+          if [[ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$BEFORE_SHA"
+            fi
+            if git cat-file -e "$BEFORE_SHA:$SCRIPT_DIR/app.lua" 2>/dev/null; then
+              previous=$(git show "$BEFORE_SHA:$SCRIPT_DIR/app.lua" | sed -nE "$version_pattern")
+              if [[ ! "$previous" =~ ^[0-9]+$ ]]; then
+                echo "::error::Cannot read the previous script version"
+                exit 1
+              fi
+            fi
+          fi
+
+          if [[ "$version" == "$previous" ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          name="${SCRIPT_DIR##*/}"
+          {
+            echo "changed=true"
+            echo "name=$name"
+            echo "version=$version"
+            echo "tag=$name-v$version"
+            echo "archive=${name}_${version}.zip"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Package script
+        if: steps.version.outputs.changed == 'true'
+        env:
+          ARCHIVE: ${{ steps.version.outputs.archive }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=zip --output="$RUNNER_TEMP/$ARCHIVE" HEAD \
+            SCRIPTS/TELEMETRY/mswNG.lua SCRIPTS/TOOLS/mswNG.lua \
+            "$SCRIPT_DIR" ":!$SCRIPT_DIR/tests"
+
+      - name: Publish script release
+        if: steps.version.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SCRIPT_NAME: ${{ steps.version.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCHIVE: ${{ steps.version.outputs.archive }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$RUNNER_TEMP/$ARCHIVE" \
+            --target "$GITHUB_SHA" \
+            --title "$SCRIPT_NAME $VERSION" \
+            --notes "Only $SCRIPT_NAME, version $VERSION. Includes telemetry and tool scripts with their shared library. Extract the ZIP into the root of the EdgeTX SD card. Existing model configurations are not included." \
+            --latest=false

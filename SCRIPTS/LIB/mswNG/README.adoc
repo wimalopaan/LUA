@@ -44,7 +44,7 @@ automatisch mit der Auswahl gescrollt.
 
 == Einstellungen
 
-Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `6`.
+Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `7`.
 Er ist nicht editierbar und unabhaengig von der Version des Speicherformats.
 
 Die globale Einstellung `Menutaste` bestimmt die Aktion auf der Funktionsseite:
