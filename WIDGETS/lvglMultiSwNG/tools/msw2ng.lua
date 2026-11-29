@@ -459,6 +459,23 @@ local function convertBegin(instances, opts)
     job.config = {header = header, tabs = {}, controls = {}}
     job.instances, job.ti, job.bi = instances, 0, 0
     job.usedEndpoints, job.nameCount, job.controlId = {}, {}, 0
+    -- Exclusive groups are per widget in the old version but global per model in NG: a group keeps its number
+    -- only if no earlier tab uses it, otherwise it gets a free number (reported). Same rule as src/core.js.
+    job.groupOwner, job.groupMap, job.regrouped, job.regroupedSeen = {}, {}, {}, {}
+    -- first address above everything the old widgets use (for silent widgets whose buttons must move)
+    job.movedList = {}
+    local freeFrom = 0
+    for _, inst in ipairs(instances) do
+        local a0 = clamp(int(inst.address, 0), 0, 255)
+        freeFrom = math.max(freeFrom, a0 + 1)
+        local st = inst.settings or {}
+        if isList(st.buttons) then
+            for _, b in pairs(st.buttons) do
+                if type(b) == "table" then freeFrom = math.max(freeFrom, int(b.address, a0) + 1) end
+            end
+        end
+    end
+    job.freeFrom = math.min(freeFrom, 255)
     local e = validateRecord(header)
     if e then job.done, job.error = true, "invalid settings: " .. e end
     return job
@@ -536,6 +553,20 @@ local function convertButton(job, bi)
     local output = int(b.output, ((bi - 1) % 8) + 1)
     local bAddr = int(b.address, int(inst.oldAddress, address))
     local endpoint = bAddr * 8 + output
+    local function ngGroup(g)
+        if g == 0 then return 0 end
+        local key = tab.id .. ":" .. g
+        if job.groupMap[key] then return job.groupMap[key] end
+        local n = g
+        if job.groupOwner[n] and job.groupOwner[n] ~= tab.id then
+            n = 1
+            while job.groupOwner[n] and n < 255 do n = n + 1 end
+            local text = "group " .. fmtNum(g) .. " -> " .. fmtNum(n)
+            if not job.regroupedSeen[text] then job.regroupedSeen[text] = true; job.regrouped[#job.regrouped + 1] = text end
+        end
+        job.groupOwner[n], job.groupMap[key] = tab.id, n
+        return n
+    end
     if typ < 1 or typ > 5 then return skip("unknown control type " .. fmtNum(typ)) end
     if protocol == 1 and typ == 5 then return skip("sliders are not supported by S.Port WM") end
     if protocol >= 2 and (typ == 3 or typ == 5) then return skip("3Pos controls and sliders are not supported by S.Port ACW") end
@@ -543,7 +574,20 @@ local function convertButton(job, bi)
     if bAddr < 0 or bAddr > 255 then return skip("address " .. fmtNum(bAddr) .. " is outside 0..255") end
     if protocol >= 2 and endpoint > 255 then return skip("ACW switch number " .. fmtNum(endpoint) .. " exceeds 255") end
     if job.usedEndpoints[endpoint] then
-        return skip("address/output " .. fmtNum(bAddr) .. "/" .. fmtNum(output) .. " is already used by " .. job.usedEndpoints[endpoint])
+        -- A widget with CRSF and S.Port both off sent nothing (it only set switches): its address/output has no
+        -- meaning on the wire, so the button can move to a free address instead of being dropped.
+        local moved
+        if not (truthy(inst.options and inst.options.CRSF) or truthy(inst.options and inst.options.SPort)) then
+            for a = job.freeFrom, 255 do
+                if not job.usedEndpoints[a * 8 + output] and not (protocol >= 2 and a * 8 + output > 255) then moved = a; break end
+            end
+        end
+        if not moved then
+            return skip("address/output " .. fmtNum(bAddr) .. "/" .. fmtNum(output) .. " is already used by " .. job.usedEndpoints[endpoint])
+        end
+        job.movedList[#job.movedList + 1] = inst.label .. " / " .. (b.name ~= nil and str(b.name) or ("Output " .. fmtNum(output)))
+            .. ": " .. fmtNum(bAddr) .. "/" .. fmtNum(output) .. " -> " .. fmtNum(moved) .. "/" .. fmtNum(output)
+        bAddr, endpoint = moved, moved * 8 + output
     end
     job.usedEndpoints[endpoint] = label
     local sp = type(b.sport) == "table" and b.sport or {}
@@ -557,7 +601,7 @@ local function convertButton(job, bi)
         font = clamp(int(b.font, 0), 0, 65535),
         visible = int(b.visible, 1) ~= 0 and 1 or 0,
         switch = int(b.switch, 0), switch2 = int(b.switch2, 0), source = int(b.source, 0),
-        activation = int(b.activation_switch, 0), group = clamp(int(b.exclusive_group, 0), 0, 255),
+        activation = int(b.activation_switch, 0), group = ngGroup(clamp(int(b.exclusive_group, 0), 0, 255)),
         image = cleanString(b.image, 128, ""),
         sportType = clamp(int(sp.type, 1), 0, 255), sportOptions = clamp(int(sp.options, 0), 0, 255),
         sportPwmOn = clamp(int(sp.pwm_on, 255), 0, 255),
@@ -604,6 +648,23 @@ local function convertStep(job, budget)
             job.ti = job.ti + 1
             if job.ti > #job.instances then
                 job.done = true
+                if #job.regrouped > 0 then
+                    job.warn("info", "Exclusive groups are global per model in NG, but per widget in the old version: " .. table.concat(job.regrouped, ", ") .. " (in a later tab) were renumbered so they do not join groups of another tab.")
+                end
+                local ml = job.movedList
+                if #ml > 0 then
+                    local first3 = {}
+                    for i = 1, math.min(3, #ml) do first3[i] = ml[i] end
+                    job.warn("info", #ml .. " button(s) of a widget that sent nothing (CRSF and S.Port off) were moved to a free address because NG does not allow the same address/output twice: " .. table.concat(first3, "; ") .. (#ml > 3 and "; ..." or "") .. ". NG itself always sends; address and destination of this model are not meaningful on the wire.")
+                end
+                -- a group with fewer than two (non-slider) controls has no effect; NG would still show its marker
+                local groupCount = {}
+                for _, c in ipairs(job.config.controls) do
+                    if c.group > 0 and c.type ~= 5 then groupCount[c.group] = (groupCount[c.group] or 0) + 1 end
+                end
+                for _, c in ipairs(job.config.controls) do
+                    if c.group > 0 and (groupCount[c.group] or 0) < 2 then c.group = 0 end
+                end
                 for _, t in ipairs(job.config.tabs) do
                     local e = validateRecord(t)
                     if e then job.error = "internal: generated record invalid: " .. e end
