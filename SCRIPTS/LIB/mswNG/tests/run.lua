@@ -4,6 +4,8 @@
 
 local root = string.match(arg[0], "^(.*)tests/") or ""
 local hostIO = io
+local hostTable = table
+table = nil
 local stringMeta = debug.getmetatable("")
 debug.setmetatable("", nil)
 local core = assert(loadfile(root .. "core.lua"))()
@@ -164,7 +166,7 @@ local function see(fragment)
     for _, text in ipairs(draws) do
         if string.find(text, fragment, 1, true) then return true end
     end
-    error("not on screen: " .. fragment .. " (" .. table.concat(draws, "|") .. ")")
+    error("not on screen: " .. fragment .. " (" .. hostTable.concat(draws, "|") .. ")")
 end
 
 reset()
@@ -221,7 +223,7 @@ assert(sender.pending and sender.error == "CRSF/ELRS inaktiv")
 inactive = false
 tick(sender, config)
 assert(not sender.pending and not sender.error)
-table.remove(config.pages)
+hostTable.remove(config.pages)
 core.rebuild(sender, config)
 blocked = true
 tick(sender, config)
@@ -232,7 +234,7 @@ tick(sender, config)
 equal(#sender.groups, 1)
 assert(not sender.map[1])
 -- Removing one output must preserve another active output at the same address.
-table.remove(config.pages[1][2], 1)
+hostTable.remove(config.pages[1][2], 1)
 core.rebuild(sender, config)
 tick(sender, config)
 packet(0, 0xea, 0xa1, 0x07, 0, 4, 0)
@@ -341,7 +343,7 @@ config.pages[1][2][1][4], config.pages[1][2][2][4] = 1, 1
 sender = core.sender()
 core.rebuild(sender, config)
 tick(sender, config)
-table.remove(config.pages[1][2], 1)
+hostTable.remove(config.pages[1][2], 1)
 core.rebuild(sender, config)
 tick(sender, config)
 equal(sportFrames[#sportFrames][4], 4)
@@ -816,6 +818,46 @@ editor.run(EVT_VIRTUAL_ENTER)
 equal(#app.config.pages[1][2], 1)
 equal(app.config.pages[1][2][1][3], 1)
 
+-- Deletion without EdgeTX's unavailable table library preserves order and other active outputs.
+for protocol = 0, 1 do
+    for _, case in ipairs({{1, 8}, {4, 8}, {8, 8}, {1, 1}}) do
+        reset()
+        local deleting = {core = core, config = core.defaults(), sender = core.sender(), page = 1}
+        deleting.config.protocol = protocol
+        local controls = deleting.config.pages[1][2]
+        while #controls > case[2] do controls[#controls] = nil end
+        local previous = {}
+        for i, c in ipairs(controls) do previous[i], c[4] = c, 1 end
+        deleting.changed = function()
+            deleting.dirty = true
+            core.rebuild(deleting.sender, deleting.config)
+        end
+        core.rebuild(deleting.sender, deleting.config)
+        tick(deleting.sender, deleting.config)
+        local deletingEditor = assert(loadfile(root .. "editor.lua"))(deleting)
+        deletingEditor.screen, deletingEditor.row, deletingEditor.control = "control", 6, case[1]
+        deletingEditor.run(EVT_VIRTUAL_ENTER)
+        deletingEditor.run(EVT_VIRTUAL_EXIT)
+        equal(#controls, case[2])
+        equal(deleting.dirty, nil)
+        deletingEditor.run(EVT_VIRTUAL_ENTER)
+        deletingEditor.run(EVT_VIRTUAL_ENTER)
+        equal(#controls, case[2] - 1)
+        equal(deleting.dirty, true)
+        equal(deletingEditor.screen, "page")
+        local expectedValue = 0
+        for i, c in ipairs(controls) do
+            equal(c, previous[i < case[1] and i or i + 1])
+            expectedValue = expectedValue + 4 ^ (c[3] - 1)
+        end
+        tick(deleting.sender, deleting.config)
+        if protocol == 0 then packet(0, 0xea, 0xa1, 0x07, 0, math.floor(expectedValue / 256), expectedValue % 256)
+        else equal(sportFrames[#sportFrames][4], expectedValue) end
+        if #controls == 0 then equal(deleting.sender.map[0], nil) end
+        assert(core.validate(deleting.config))
+    end
+end
+
 -- Tool lifecycle on small/wide/tall LCDs, lazy editor, persistence and failure dialogs.
 for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     reset()
@@ -1152,5 +1194,6 @@ equal(#frames, 0)
 equal(run(t, EVT_VIRTUAL_EXIT), 2)
 
 io = hostIO
+table = hostTable
 debug.setmetatable("", stringMeta)
 print("MultiSwitchNG tests passed; peak call instructions (host): " .. peakInstructions)

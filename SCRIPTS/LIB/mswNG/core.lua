@@ -6,6 +6,12 @@ M.menuActions = {"Aus", "Bedienung", "Naechste Seite", "Setup"}
 M.controlTypes = {"Schalter", "Taster"}
 M.protocols = {"CRSF", "S.Port WM"}
 
+function M.remove(items, index)
+    local count = #items
+    for i = index, count - 1 do items[i] = items[i + 1] end
+    items[count] = nil
+end
+
 -- Page: {default address, controls, title}.
 -- Control: {name, address (-1 inherits), output, state, EdgeTX switch ID, type (0: toggle, 1: momentary)}.
 function M.address(page, control)
@@ -174,7 +180,7 @@ function M.rebuild(sender, config)
                 end
                 if group.failed then sender.failedCount = sender.failedCount - 1 end
                 sender.map[group.address] = nil
-                table.remove(sender.groups, i)
+                M.remove(sender.groups, i)
             end
         end
     end
@@ -235,7 +241,7 @@ local function tickCRSF(sender, config, now)
         for i = #groups, 1, -1 do
             if not groups[i].used then
                 sender.map[groups[i].address] = nil
-                table.remove(groups, i)
+                M.remove(groups, i)
             end
         end
         sender.cursor, sender.last, sender.pending = 1, now, false
@@ -297,7 +303,7 @@ local function tickOff(sender)
         payload[5], payload[6], payload[7] = item.address, 0, 0
         queued = crossfireTelemetryPush(0x32, payload) == true
     end
-    if queued then table.remove(queue, 1) end
+    if queued then M.remove(queue, 1) end
     return true
 end
 

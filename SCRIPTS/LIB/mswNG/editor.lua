@@ -116,7 +116,7 @@ local function apply()
                 M.confirm = "Seiten loeschen?"
                 return
             end
-            while #config.pages > M.value do table.remove(config.pages) end
+            while #config.pages > M.value do config.pages[#config.pages] = nil end
             while #config.pages < M.value do
                 ok, err = core.addPage(config)
                 if not ok then break end
@@ -198,7 +198,7 @@ function M.run(event)
         if event == EVT_VIRTUAL_EXIT then M.confirm, M.editing = nil, nil
         elseif event == EVT_VIRTUAL_ENTER then
             if M.screen == "control" then
-                table.remove(page()[2], M.control)
+                core.remove(page()[2], M.control)
                 app.changed()
                 M.screen, M.row, M.confirm = "page", 3, nil
             else apply() end
