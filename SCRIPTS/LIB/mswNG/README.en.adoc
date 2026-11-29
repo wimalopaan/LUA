@@ -1,0 +1,257 @@
+= MultiSwitchNG (mswNG) for monochrome EdgeTX LCDs
+
+link:README.adoc[Deutsch] | *English*
+
+[cols="1,1,2",options="header"]
+|===
+|Project |Version |Download
+|mswNG |7 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v7/mswNG_7.zip[mswNG_7.zip]
+|===
+
+Contact: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
+
+== Installation
+
+Copy the shared directory `SCRIPTS/LIB/mswNG` to the SD card.
+It requires `app.lua`, `core.lua`, `ui.lua`, `editor.lua` and `storage.lua`;
+`tests` and `images` are not required on the radio.
+
+For normal model operation, copy `SCRIPTS/TELEMETRY/mswNG.lua`
+and select it as a telemetry script in the model.
+Alternatively, copy `SCRIPTS/TOOLS/mswNG.lua` and start _MultiSwitchNG_ from the Tools menu.
+Both entry scripts use the same code and configuration files.
+The model must have an active RF module matching the selected protocol:
+CRSF/ExpressLRS or S.Port.
+The existing telemetry script and widgets remain unchanged.
+
+== Operation
+
+.Operating page with eight switches and a page indicator
+image::images/mswng01.png[Operating page with outputs switched on and off]
+
+The radio UI uses German labels; the descriptions below retain those labels.
+
+* Rotary encoder or navigation keys: select a switch or menu entry.
+* ENTER: toggle the selected latching switch off or on.
+  `+` means on, `-` means off; highlighting indicates the selection.
+  A `T` before the name indicates a momentary control operated using the menu key.
+  An additional `>` indicates an output controlled by EdgeTX:
+  ENTER does not change its state.
+* PAGE / long PAGE: next / previous page.
+  Alternatively, use `Seite >` at the end of the switch grid.
+* `Setup` at the end of the grid: open settings.
+* Menu key (`EVT_VIRTUAL_MENU`): globally configurable action, disabled by default.
+  The physical key depends on the radio, for example MENU, MODEL, SHIFT
+  or the right navigation key.
+* EXIT: go back one menu level or exit the tool.
+  Unsaved changes offer saving, discarding or returning.
+  In telemetry mode, the runtime configuration and manual states remain active
+  when leaving the display; save before changing models or restarting.
+
+The grid derives columns, rows and cell dimensions from `LCD_W` and `LCD_H`.
+On small displays, additional switches and menu entries automatically scroll
+with the selection.
+
+== Settings
+
+`Softwareversion` displays the software version, currently `7`.
+It is read-only and independent of the storage format version.
+
+The global `Menutaste` setting determines the menu key's action on the operating page:
+
+* `Aus` (default): no script action.
+* `Bedienung`: toggle the selected latching switch once when pressing the key;
+  activate a momentary control while pressed and deactivate it when released.
+  This also activates the `Seite >` and `Setup` entries.
+* `Naechste Seite`: switch to the next page on release,
+  returning to the first after the last.
+* `Setup`: open settings on release.
+
+In the editor, ENTER and EXIT remain responsible for confirming and returning;
+the configured menu-key action is not performed there.
+`Setup` remains available in the grid even when the menu-key action is disabled.
+The setting is saved with the rest of the configuration.
+
+There are one to four pages, initially with eight switches each.
+Each page can contain zero to twelve switches (48 in total).
+New pages use the first completely unused address and outputs 1 through 8.
+
+.General settings
+image::images/mswng02.png[Settings for the page count and repeat interval]
+
+Under `Seite bearbeiten`, select the page and its default address,
+set a custom `Titel` of up to 20 ASCII characters, edit switches or add new ones.
+The title appears in the header. The page number and unsaved marker remain visible;
+only the displayed title is shortened when space is limited.
+New pages and existing configurations without a title initially use `Funktionen`.
+
+.Page settings with title and default address
+image::images/mswng03.png[Page editor with title, default address and switch list]
+
+New switches first use a free output at the default address,
+then at the next address (wrapping from 255 to 0).
+Deleted outputs are reused.
+Deleting a switch or entire pages requires confirmation.
+
+Each switch has a name of up to twelve ASCII characters,
+an address and an output number from 1 through 8.
+`Typ` selects `Schalter` (latching, default) or `Taster` (momentary).
+Manual momentary controls require `Menutaste` to be set to `Bedienung`.
+ENTER does not activate them; it displays an operating hint.
+An assignment under `Steuerung` takes priority regardless of the control type.
+Address `-1`, displayed as `Seite:...`, inherits the page's default address.
+Individual addresses are unaffected by changes to that default.
+An address/output combination can only be assigned once, including across pages.
+
+.Individual switch settings
+image::images/mswng04.png[Switch editor with name, inherited page address, output and manual control]
+
+`Steuerung` selects `Manuell` or a native EdgeTX switch identifier.
+The selection uses available EdgeTX switch positions, including physical
+and logical switches and inverted positions.
+An active position means on; an inactive position means off.
+Open the setting with ENTER, change it using navigation keys,
+and confirm with ENTER; EXIT cancels.
+All pages are evaluated, including pages not currently displayed.
+Unavailable assignments or a missing switch API are reported;
+affected outputs are set to off.
+Native identifiers depend on the radio and firmware:
+check assignments after transferring a configuration to another radio type.
+
+Open numeric fields with ENTER, change them using the rotary encoder,
+and confirm with ENTER; EXIT discards the input.
+When editing names, navigation keys change the highlighted character,
+ENTER advances to the next character, and PAGE confirms the entire name.
+Long PAGE moves back one character; EXIT cancels name entry.
+After the final character (12 for switch names, 20 for page titles), ENTER also confirms.
+
+`Protokoll` globally selects `CRSF` (default) or `S.Port WM`.
+All pages use the same protocol.
+WM additionally offers `Physical-ID` (0 through 27, default 0)
+and `App-ID` (0 through 255, default 81 or `0x51`).
+These IDs are retained in CRSF mode but have no effect there.
+
+The CRSF destination is fixed to broadcast `0x00`.
+Switch addresses (0 through 255) remain independently configurable.
+The repeat interval ranges from 50 to 10000 ms (default: 1000 ms).
+Switch changes are immediately scheduled for transmission regardless of the interval.
+API/transmission errors are displayed; pending data is retried.
+Successful handoff to the RF module is not a receiver acknowledgement.
+Very short momentary presses may not be transmitted when the transmit queue is full;
+the script does not deliver a delayed on-pulse after release.
+
+CRSF transmission uses SET4 (`0x07`) for one address
+or SET4M (`0x09`) for multiple addresses, with at most 18 address groups per packet.
+Both use MultiSwitch realm `0xa1`, source `0xea` and big-endian state words.
+Operation uses states 0 (off) and 1 (on), as in the telemetry script.
+See the https://github.com/wimalopaan/Electronics/blob/main/docs/protocols.adoc#crsf_sw[protocol].
+
+S.Port WM uses the same state word with two bits per output:
+
+----
+sportTelemetryPush(physicalId, 0x31, appId * 256 + address, state)
+----
+
+The low byte of the data ID is the switch address; the high byte is `App-ID`.
+At most eight addresses are checked and one telegram is sent per call.
+A rotating cursor processes all addresses fairly, including after rejected
+transmissions or changes to other switches. Only return value `true` counts
+as acceptance. Rejected addresses remain pending with their current state;
+the error remains visible even after successful transmissions to other addresses.
+The configured interval applies per address.
+The target device must not already be registered as a telemetry sensor in EdgeTX,
+as this can block output. Rejections therefore report RF configuration,
+FIFO and sensor conflicts as possible causes.
+ACW and other widget-specific features are not part of mswNG.
+
+When changing protocols or WM IDs, addresses previously switched on successfully
+are switched off using the old transport and old IDs.
+These off-requests are retained across subsequent changes.
+Off-requests for the current protocol take priority;
+an unreachable old protocol does not block new output.
+`Alte Abschaltung ausstehend` remains visible until all zero-state telegrams are accepted.
+Before changing the RF module, switch all outputs off where possible and wait for
+successful handoff; an unreachable receiver cannot be reliably switched off.
+
+== Storage and runtime
+
+`Speichern/zurueck` saves settings. `Zurueck` initially applies them only
+to the current session; an asterisk marks unsaved changes.
+Files `model-<hex-encoded model name>.a` and `.b` are stored in `SCRIPTS/LIB/mswNG`.
+Renaming a model creates a separate configuration; models with identical names share files.
+Old telemetry/widget configurations are not imported automatically.
+Existing mswNG configurations in formats 1 through 4 remain readable;
+the former CRSF destination is ignored. They receive menu-key action `Aus`
+and control type `Schalter` where these fields are missing.
+All old formats initially use CRSF and the default WM IDs.
+Saving uses format 5, with protocol selection and WM IDs but no CRSF destination.
+Older script versions cannot read format 5.
+
+Storage alternates between two files with a generation number and checksum.
+The last valid file remains untouched while writing;
+the new file is read back completely before reporting success.
+A corrupt file produces a warning and, where possible, fallback to the other file.
+If both existing files are unusable, the tool starts with an error instead of
+silently transmitting to different addresses.
+In this case, inspect the files on a PC or back them up and remove them explicitly.
+
+Switch states are not saved: manual outputs start off;
+assigned outputs follow the current EdgeTX switch state before the first transmission.
+Changing addresses or deleting controls switches off their former outputs;
+removed addresses remain scheduled until their zero state is successfully handed
+to the FIFO. WM only creates off-requests for addresses previously switched on successfully.
+
+Telemetry mode evaluates switches and transmits through `background()`
+even when the display is closed. The foreground display uses the same runtime core;
+leaving the display does not reset manual switch states.
+Held manual momentary controls are an exception: release, navigation, EXIT
+and saving set them off. If the release event is missing when changing to another
+radio screen, the background call resets them after at least one second without
+a foreground call. Normal background calls between visible frames do not interrupt
+holding; keys without repeat events can also remain held indefinitely.
+Switching off still depends on transmit-queue availability.
+
+Long ENTER remains a radio function and is not used for momentary controls.
+`Aus` disables only the script action, not the key's firmware functions.
+In Tools mode, holding a physical MENU key may toggle EdgeTX's Lua statistics display.
+Telemetry mode is intended for continuous model operation;
+check the actual key mapping on the radio.
+
+IMPORTANT: A Tools script transmits only while open.
+After exiting, data is not repeated and no automatic all-off is sent;
+subsequent behavior depends on the receiver and its timeout.
+If necessary, switch outputs off before exiting and wait for transmission errors to clear.
+Tools and telemetry are alternative modes, not parallel synchronized interfaces.
+Standalone tools may interrupt model scripts or cause them to reload.
+For continuous switch control, use telemetry mode and edit its settings directly there.
+Configure the script only once in the model.
+Do not simultaneously control the same switch addresses from other scripts:
+SET4/SET4M and WM always transmit all eight outputs of an address,
+including unused tool outputs as off.
+
+For low RAM usage, mswNG uses compact data arrays instead of a general UI framework,
+without creating UI objects per switch.
+The editor is loaded only when settings are opened and is released afterwards.
+The LCD interface is also loaded only in the foreground and released in the background
+after at least one second without a foreground call.
+Interleaved background calls while the display is visible do not interrupt editing.
+The storage module is retained only for loading/saving.
+File access is incremental, with at most 96 bytes per read and one record per call.
+The transmit buffer is reused; there is no unbounded queue growth.
+EdgeTX can use compiled scripts without debug information via `loadScript(..., "btd")`.
+
+== Host tests
+
+From `SCRIPTS/TOOLS`:
+
+----
+lua ../LIB/mswNG/tests/run.lua
+lua ../LIB/mswNG/tests/memory.lua
+lua ../LIB/mswNG/tests/memory.lua sport
+----
+
+The tests emulate EdgeTX's file and LCD APIs and the transmit queue.
+The separate memory check uses 48 switches at 48 addresses and checks for
+retained editor modules or growing runtime memory.
+Its KiB values come from the host Lua version, not the radio.
+These checks do not replace testing on the actual radio and receiver.

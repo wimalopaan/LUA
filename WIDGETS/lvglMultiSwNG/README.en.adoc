@@ -6,6 +6,12 @@
 link:README.adoc[Deutsch] | *English* |
 link:README.full.en.adoc[Detailed documentation (saved version)]
 
+[cols="1,1,2",options="header"]
+|===
+|Project |Version |Download
+|lvglMultiSwNG |6 |https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|===
+
 LVGL MultiSwitch widget for EdgeTX 2.11.3 or later with LVGL support.
 Configurable tabs contain buttons, toggles, momentary controls,
 three-position controls and sliders. The old `lvglMultiSw` remains unchanged.

@@ -1,0 +1,226 @@
+= LUA
+Wilhelm Meier <wilhelm.wm.meier@googlemail.com>
+:toc:
+:toclevels: 4
+:toc-title: Inhaltsverzeichnis
+:numbered:
+:toc-placement!:
+:tip-caption: :bulb:
+:note-caption: :information_source:
+:important-caption: :heavy_exclamation_mark:
+:caution-caption: :fire:
+:warning-caption: :warning:
+
+:ddir: https://wimalopaan.github.io/LUA
+:rcb: {ddir}/rc/boards
+
+*Deutsch* | link:README.adoc[English]
+
+== Aktuelle Releases
+
+[cols="1,1,3,2",options="header"]
+|===
+|Projekt |Version |Sender / Anwendung |Download
+
+|mswNG
+|7
+|Monochrome Sender: Telemetrie-Skript und eigenstaendiges Tool
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v7/mswNG_7.zip[mswNG_7.zip]
+
+|lvglMultiSwNG
+|6
+|Sender mit Farbdisplay: LVGL-Widget
+|https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|===
+
+Die ausgewaehlte ZIP in das Wurzelverzeichnis der EdgeTX-SD-Karte entpacken.
+Bestehende Modellkonfigurationen sind nicht enthalten.
+
+toc::[]
+
+Kontakt: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
+
+== MultiSwitch-Widget (veraltet)
+
+EdgeTX-Lua-Widget fuer ELRS MultiSwitch.
+
+== MultiSwitch-Telemetrie-Skript fuer monochrome Sender
+
+Telemetrie-Skript `mulsw2.lua` mit dem Ordner `MULSW2` fuer monochrome Sender
+(wie <<lvglmsw>>).
+
+== MultiSwitchNG (mswNG) fuer monochrome Sender
+
+Telemetrie-Skript `SCRIPTS/TELEMETRY/mswNG.lua` und alternativ das eigenstaendige
+Tool `SCRIPTS/TOOLS/mswNG.lua`, mit gemeinsamen Modulen in `SCRIPTS/LIB/mswNG`.
+Bis zu vier Seiten mit jeweils zwoelf Schaltern, konfigurierbaren Namen,
+Adressen, Ausgaengen und physischen/logischen EdgeTX-Schalterzuordnungen.
+Die Telemetrievariante wertet Schalter aus und sendet CRSF SET4/SET4M auch im
+Hintergrund; das Tool sendet nur, solange es geoeffnet ist.
+Die Konfiguration ist modellspezifisch; LCD- und Editormodule werden erst bei Bedarf geladen.
+
+Siehe link:SCRIPTS/LIB/mswNG/README.adoc[Installation und Bedienung].
+
+== Hardware-Extension-Widget `lvglHwExt`
+
+EdgeTX-Lua-Widget fuer das `hardware-extension`-Protokoll.
+(Die aktuelle Version benoetigt EdgeTX PR 5885.)
+
+== Mischer-Skript `crsfch.lua`
+
+EdgeTX-Mischer-Skript `crsfch.lua`.
+Sendet zusaetzliche Kanaele (bis zu 32) an den Flight Controller.
+
+[[lvglmsw]]
+== LVGL-MultiSwitch-Widget `lvglMultiSW`
+
+Neues Widget fuer den MultiSwitch-E32 auf Basis von LVGL-Bedienelementen.
+
+Siehe auch <<mswsb>> und <<mswib>>.
+
+[[lvglmswng]]
+== LVGL-MultiSwitch-NG-Widget `lvglMultiSwNG`
+
+Neuimplementierung des LVGL-MultiSwitch-Widgets in `WIDGETS/lvglMultiSwNG`.
+Die bisherige Implementierung <<lvglmsw>> bleibt unveraendert.
+
+Konfigurierbare Tabs enthalten Buttons, Schalter, 3-Positions-Schalter,
+Taster und Schieberegler. Jeder Tab hat eine Standardadresse; einzelne
+Elemente koennen diese ueberschreiben und ihren Ausgang, ihre Darstellung,
+physische Schalter-/Quellenzuordnung und gegenseitige Ausschlussgruppe konfigurieren.
+Die erste Anordnung enthaelt acht Buttons, deren Groesse sich automatisch dem Bildschirm anpasst.
+
+Funktionale Einstellungen werden in modellspezifischen Lua-Konfigurationsdateien
+gespeichert, die Widget-Instanzen gemeinsam nutzen, nicht in Widget-Options.
+Auto-Speichern ist bei neuen Konfigurationen standardmaessig aktiviert.
+Laden, Speichern und Aufbau der Oberflaeche erfolgen schrittweise.
+Unterstuetzt werden CRSF-Ausgabe (einschliesslich serieller Ausgabe im
+EdgeTX-Simulator), S.Port WM und S.Port ACW 1.5/1.4; pro Modell wird ein
+Ausgangsprotokoll gewaehlt. S.Port WM unterstuetzt Schalter, aber keine
+Schieberegler oder LED-Farbuebertragung. ACW unterstuetzt Buttons, Schalter
+und Taster mit Typ, Optionen und Einschalt-PWM pro Element; es unterstuetzt
+keine 3-Positions-Elemente, Schieberegler oder LED-Farbuebertragung.
+
+Siehe link:WIDGETS/lvglMultiSwNG/README.adoc[Installationsanleitung und ausfuehrliche Dokumentation].
+
+[[mswsb]]
+== SuperSimpleMultiswitch-Mischer-Skript `mswsb.lua`
+
+Bei Verwendung des _SuperSimpleMultiSwitch_ mit `sbus` wird dieses Skript
+zusammen mit <<lvglmsw>> benoetigt.
+
+[[mswib]]
+== SuperSimpleMultiswitch-Mischer-Skript `mswib.lua`
+
+Bei Verwendung des _SuperSimpleMultiSwitch_ mit `ibus` wird dieses Skript
+zusammen mit <<lvglmsw>> benoetigt.
+
+== LVGL-Controls-Widget `lvglControls`
+
+Dieses Widget zeigt bis zu 16 _virtuelle Quellen_ (Schieberegler) an.
+Die Werte dieser Bedienelemente werden in Shared-Memory-Variablen gespeichert.
+Sie koennen ueber <<shm.lua>> als Eingaben verwendet werden.
+
+[[shm.lua]]
+== Mischer-Skript `shm.lua`
+
+Liest bis zu sechs Shared-Memory-Variablen und gibt diese _ohne_ Verarbeitung aus.
+Damit lassen sich Shared-Memory-Variablen als Mischereingaben verwenden.
+
+[[schtl.lua]]
+== Mischer-Skript `schtl.lua`
+
+Dieses Mischer-Skript berechnet aus zwei Paaren von Knueppelwerten
+Polarkoordinaten (Richtung und Leistung).
+Es ist fuer meinen sehr alten Schottel-/Pod-Antriebscontroller gedacht.
+(Der neue Schottel-Controller `RC720E32` benoetigt dieses Skript nicht.)
+
+== Widget fuer RC720E32 (Schottel-Controller)
+
+EdgeTX-Lua-Widget fuer den Schottel-Controller `RC720E32`.
+
+Es gibt auch eine _neue_ Version dieses Widgets mit `lvgl`:
+siehe `WIDGETS/lvglSchottel`.
+
+== Voith-Schneider-Mischer-Skript fuer EdgeTX / OpenTX
+
+Das Begrenzerskript `vsp.lua` enthaelt einen zusaetzlichen Korrekturalgorithmus.
+Dieser ist wegen der Geometrie des festen rechteckigen Servorahmens erforderlich.
+
+== Inkrementelles Mischer-Skript fuer EdgeTX / OpenTX
+
+Das Skript `increm.lua` implementiert einen Inkrementalkanal: einen Ausgangswert,
+der das Integral (die Summe ueber die Zeit) des ausgewaehlten Eingangs mit
+einem Geschwindigkeitsfaktor bildet. Dies wird auch als Hydrauliksimulation bezeichnet.
+
+[[tempo]]
+== Tempomat-Mischer-Skript `tempo.lua` fuer EdgeTX / OpenTX
+
+Dieses Skript eignet sich fuer Crawler. Es realisiert einen _Tempomaten_,
+wie er in echten Fahrzeugen die Geschwindigkeit regelt.
+
+Die uebliche Bedienoberflaeche besteht aus Gas-, Brems- und Kupplungspedal
+sowie zwei Tasten "Set/+" und "Res/-". Am Sender gibt es dagegen meist
+nur einen Knueppel fuer Gas/Bremse und keinen eigenen Kupplungsschalter.
+
+Das Mischer-Skript hat folgende Eingaenge:
+
+* Gas/Bremse
+* Einen 3-Positions-Taster wie `T5` oder `T2` als "Set/+" oder "Res/-"
+  (in jeder verwendeten Flugphase als `3pos` einrichten)
+* Einen Totbereich zur Erkennung der Bremsbetaetigung
+* Einen Einstellwert zum Erhoehen/Verringern des Gaswerts ueber den Taster
+
+Es hat zwei Ausgaenge:
+
+* Gas/Bremse zur Verwendung in beliebigen Mischern
+* Zustand, beispielsweise fuer Sprachansagen
+
+Einfache Verwendung:
+
+Mit dem Gaseingang die Geschwindigkeit vorgeben und mit "Set/+" (z. B. `T5` nach oben)
+speichern. Der Gaswert bleibt nun auch nach Loslassen des Gaseingangs erhalten.
+Wird der Eingang ueber den gespeicherten Wert erhoeht, folgt der Ausgang dem Eingang.
+Bei einem niedrigeren Eingang bleibt der Ausgang auf dem gespeicherten Wert.
+
+Wird der Gaseingang auf Bremse gestellt, folgt der Ausgang wieder dem Eingang.
+Mit "Res/-" (z. B. `T5` nach unten) laesst sich der vorherige Wert wiederherstellen.
+
+Bei gehaltenem Gaswert kann dieser mit "Set/+" oder "Res/-" erhoeht bzw. verringert werden.
+
+== EdgeTX-Simulator
+
+Ab Version 2.11 unterstuetzt der EdgeTX-Simulator serielle Anschluesse des
+Host-Rechners (z. B. USB-/Seriell-Adapter) als AUX1/2.
+Diese koennen fuer alle Zwecke ausser als Verbindung zum internen/externen
+Sendemodul verwendet werden.
+
+Ein ELRS-Modul (z. B. ein Empfaenger als Sender, rx-as-tx) laesst sich einfach
+ueber USB/seriell verbinden. Ein ELRS-Modul mit USB kann ebenfalls verwendet
+werden, wenn die interne Verbindung von UART1 zum USB angepasst wird.
+
+Das Skript `crsf16.lua` kann CRSF-Pakete ueber den seriellen Anschluss an das
+ELRS-Modul senden. Dieses verbindet sich anschliessend mit dem Empfaenger,
+sofern beide bereits gebunden sind.
+
+Fuer Konfigurationsaenderungen wird eine angepasste Version von `elrsV3.lua`
+benoetigt, die ebenfalls den seriellen Anschluss statt des internen/externen
+Modulanschlusses verwendet, da letzterer im Simulator nicht funktioniert.
+
+=== CRSF-Kanal-Mischer-Skript
+
+Das Skript `crsf16.lua` sendet die ersten 16 Kanaele seriell mit 921600 Baud.
+
+=== ELRSV3 fuer den Simulator: `elrsV3simu.lua`
+
+Anpassung von `elrsv3.lua` zum seriellen Senden und Empfangen von CRSF-Paketen
+mit 921600 Baud.
+
+=== Ersatz fuer `crossfireTelemetry...()`
+
+Das Skript `elrsV3simu.lua` verwendet Lua-Implementierungen von
+`crossfireTelemetryPop()` und `crossfireTelemetryPush()`.
+Diese Ersatzfunktionen sind in `crsfserial.lua` unter `WIDGETS/Schottel` ausgelagert.
+Andere Skripte koennen diese Datei laden und die Funktionen verwenden, damit
+CRSF-Telemetrie-Widgets auch im Simulator funktionieren.
+Siehe `elrsV3simu.lua` oder `WIDGETS/Schottel/main.lua` fuer Anwendungsbeispiele.

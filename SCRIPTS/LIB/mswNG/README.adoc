@@ -1,5 +1,13 @@
 = MultiSwitchNG (mswNG) fuer monochrome EdgeTX-LCDs
 
+*Deutsch* | link:README.en.adoc[English]
+
+[cols="1,1,2",options="header"]
+|===
+|Projekt |Version |Download
+|mswNG |7 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v7/mswNG_7.zip[mswNG_7.zip]
+|===
+
 Kontakt: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
 
 == Installation

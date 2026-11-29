@@ -3,7 +3,13 @@
 
 = MultiSwitch NG
 
-link:README.adoc[Deutsch] | *English*
+link:README.full.adoc[Deutsch] | *English*
+
+[cols="1,1,2",options="header"]
+|===
+|Project |Version |Download
+|lvglMultiSwNG |6 |https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|===
 
 Saved detailed version. link:README.en.adoc[Quick guide] |
 link:README.full.adoc[Detailed German version]

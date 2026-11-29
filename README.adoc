@@ -13,6 +13,28 @@ Wilhelm Meier <wilhelm.wm.meier@googlemail.com>
 :ddir: https://wimalopaan.github.io/LUA
 :rcb: {ddir}/rc/boards
 
+link:README.de.adoc[Deutsch] | *English*
+
+== Latest releases
+
+[cols="1,1,3,2",options="header"]
+|===
+|Project |Version |Radios / application |Download
+
+|mswNG
+|7
+|Monochrome radios: telemetry script and standalone tool
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v7/mswNG_7.zip[mswNG_7.zip]
+
+|lvglMultiSwNG
+|6
+|Color radios: LVGL widget
+|https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|===
+
+Extract the selected ZIP into the root of the EdgeTX SD card.
+Existing model configurations are not included.
+
 toc::[]
 
 Contact: Wilhelm Meier – mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -34,7 +56,7 @@ outputs and physical/logical EdgeTX switch assignments.
 The telemetry variant continues evaluating switches and sending CRSF SET4/SET4M in the background;
 the tool sends only while open. Configuration is model-specific, with lazily loaded LCD/editor modules.
 
-See link:SCRIPTS/LIB/mswNG/README.adoc[installation and operation].
+See link:SCRIPTS/LIB/mswNG/README.en.adoc[installation and operation].
 
 == Hardware-Extension-Widget `lvglHwExt`
 
@@ -73,7 +95,7 @@ but not sliders or LED color transmission. ACW supports buttons, toggles and mom
 with per-control type, options and on-PWM settings; it does not support 3-position switches,
 sliders or LED color transmission.
 
-See link:WIDGETS/lvglMultiSwNG/README.adoc[installation instructions and detailed documentation].
+See link:WIDGETS/lvglMultiSwNG/README.en.adoc[installation instructions and detailed documentation].
 
 [[mswsb]]
 == SuperSimpleMultiswitch Mixer-Script `mswsb.lua`
