@@ -5,7 +5,7 @@ link:README.adoc[Deutsch] | *English*
 [cols="1,1,2",options="header"]
 |===
 |Project |Version |Download
-|mswNG |7 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v7/mswNG_7.zip[mswNG_7.zip]
+|mswNG |8 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v8/mswNG_8.zip[mswNG_8.zip]
 |===
 
 Contact: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -54,7 +54,7 @@ with the selection.
 
 == Settings
 
-`Softwareversion` displays the software version, currently `7`.
+`Softwareversion` displays the software version, currently `8`.
 It is read-only and independent of the storage format version.
 
 The global `Menutaste` setting determines the menu key's action on the operating page:
@@ -158,6 +158,10 @@ A rotating cursor processes all addresses fairly, including after rejected
 transmissions or changes to other switches. Only return value `true` counts
 as acceptance. Rejected addresses remain pending with their current state;
 the error remains visible even after successful transmissions to other addresses.
+After a rejection, further S.Port attempts wait at least 100 ms
+(at most ten attempts per second). This delay is shared by all addresses
+and pending shutdowns, including foreground and background calls.
+New switch states remain pending during this delay.
 The configured interval applies per address.
 The target device must not already be registered as a telemetry sensor in EdgeTX,
 as this can block output. Rejections therefore report RF configuration,

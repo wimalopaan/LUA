@@ -5,7 +5,7 @@
 [cols="1,1,2",options="header"]
 |===
 |Projekt |Version |Download
-|mswNG |7 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v7/mswNG_7.zip[mswNG_7.zip]
+|mswNG |8 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v8/mswNG_8.zip[mswNG_8.zip]
 |===
 
 Kontakt: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -52,7 +52,7 @@ automatisch mit der Auswahl gescrollt.
 
 == Einstellungen
 
-Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `7`.
+Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `8`.
 Er ist nicht editierbar und unabhaengig von der Version des Speicherformats.
 
 Die globale Einstellung `Menutaste` bestimmt die Aktion auf der Funktionsseite:
@@ -158,6 +158,10 @@ Ein umlaufender Zeiger verarbeitet alle Adressen fair, auch nach abgelehnten
 Sendeversuchen oder Aenderungen anderer Schalter. Nur der Rueckgabewert `true`
 gilt als Annahme. Abgelehnte Adressen bleiben mit ihrem aktuellen Zustand
 ausstehend; der Fehler bleibt auch nach erfolgreichen Sendungen anderer Adressen sichtbar.
+Nach einer Ablehnung warten weitere S.Port-Versuche mindestens 100 ms
+(hoechstens zehn Versuche pro Sekunde). Diese Pause gilt gemeinsam fuer alle
+Adressen und ausstehenden Abschaltungen, auch zwischen Vorder- und Hintergrundaufrufen.
+Neue Schaltzustaende bleiben waehrenddessen vorgemerkt.
 Das konfigurierte Intervall gilt je Adresse.
 Das angesprochene Geraet darf nicht bereits als Telemetriesensor in EdgeTX
 registriert sein, da dies die Ausgabe blockieren kann. Eine Ablehnung meldet

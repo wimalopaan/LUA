@@ -252,9 +252,14 @@ end
 
 local sportError = "S.Port: HF/FIFO/Sensor pruefen"
 
-local function pushSport(physicalId, appId, address, value)
-    if type(sportTelemetryPush) ~= "function" then return false end
-    return sportTelemetryPush(physicalId, 0x31, appId * 256 + address, value) == true
+local function pushSport(sender, now, physicalId, appId, address, value)
+    local failedAt = sender.sportFailedAt
+    -- Return nil during the shared 100 ms retry delay, including shutdown packets.
+    if failedAt and now >= failedAt and now - failedAt < 10 then return end
+    local queued = type(sportTelemetryPush) == "function"
+        and sportTelemetryPush(physicalId, 0x31, appId * 256 + address, value) == true
+    sender.sportFailedAt = not queued and now or nil
+    return queued
 end
 
 local function tickSport(sender, config, now)
@@ -265,7 +270,8 @@ local function tickSport(sender, config, now)
         local index = (sender.cursor + offset - 1) % #groups + 1
         local group = groups[index]
         if group.dirty or now < group.last or now - group.last >= config.interval then
-            local queued = pushSport(sender.physicalId, sender.appId, group.address, group.value)
+            local queued = pushSport(sender, now, sender.physicalId, sender.appId, group.address, group.value)
+            if queued == nil then return end
             sender.cursor = index % #groups + 1
             if queued then
                 group.last, group.dirty, group.active = now, false, group.value ~= 0
@@ -284,7 +290,7 @@ local function tickSport(sender, config, now)
     sender.cursor = #groups > 0 and (sender.cursor + math.min(8, #groups) - 1) % #groups + 1 or 1
 end
 
-local function tickOff(sender)
+local function tickOff(sender, now)
     local protocol = sender.protocol
     if #sender.off[protocol] == 0 then
         if sender.offTurn then sender.offTurn = false; return end
@@ -295,7 +301,7 @@ local function tickOff(sender)
     local queue = sender.off[protocol]
     local item, queued = queue[1]
     if protocol == 1 then
-        queued = pushSport(item.physicalId, item.appId, item.address, 0)
+        queued = pushSport(sender, now, item.physicalId, item.appId, item.address, 0)
     elseif type(crossfireTelemetryPush) == "function" then
         local payload = sender.payload
         for i = #payload, 1, -1 do payload[i] = nil end
@@ -308,7 +314,7 @@ local function tickOff(sender)
 end
 
 function M.tick(sender, config, now)
-    if not tickOff(sender) then
+    if not tickOff(sender, now) then
         if sender.protocol == 1 then tickSport(sender, config, now)
         else tickCRSF(sender, config, now) end
     end

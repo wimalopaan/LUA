@@ -297,15 +297,80 @@ blocked = true
 tick(sender, config)
 assert(sender.error and sender.map[255].dirty)
 blocked, inactive = false, true
+now = now + 9
 tick(sender, config)
 assert(sender.error and sender.map[255].dirty)
 inactive = false
+now = now + 9
 tick(sender, config)
 equal(sportFrames[#sportFrames][4], 0x4000)
 assert(not sender.error and not sender.map[255].dirty)
 sportTelemetryPush = nil
 tick(sender, config)
 equal(sender.error, "S.Port API fehlt")
+
+-- Rejected WM pushes share a 100 ms retry delay across addresses and foreground/background calls.
+reset()
+config = core.defaults()
+config.protocol = 1
+assert(core.addPage(config))
+sender = core.sender()
+core.rebuild(sender, config)
+blocked = true
+for time = 0, 99 do
+    now = time
+    if time == 5 then config.pages[1][2][1][4] = 1 end
+    core.rebuild(sender, config)
+    core.tick(sender, config, now)
+    core.tick(sender, config, now)
+end
+equal(#sportFrames, 10)
+equal(sender.failedCount, 2)
+equal(sportFrames[3][3], 0x5100)
+equal(sportFrames[3][4], 1)
+assert(sender.map[0].dirty and sender.map[1].dirty)
+blocked = false
+now = 100
+core.tick(sender, config, now)
+equal(#sportFrames, 11)
+equal(sportFrames[11][4], 1)
+core.tick(sender, config, now)
+equal(#sportFrames, 12)
+assert(not sender.error and not sender.map[0].dirty and not sender.map[1].dirty)
+config.pages[1][2][1][4] = 0
+core.rebuild(sender, config)
+core.tick(sender, config, now)
+equal(#sportFrames, 13)
+equal(sportFrames[13][4], 0)
+
+-- A backwards clock restarts the retry delay; S.Port backoff must not delay CRSF.
+reset()
+config = core.defaults()
+config.protocol = 1
+sender = core.sender()
+core.rebuild(sender, config)
+blocked = true
+now = 50
+core.tick(sender, config, now)
+now = 49
+core.tick(sender, config, now)
+equal(#sportFrames, 2)
+now = 58
+core.tick(sender, config, now)
+equal(#sportFrames, 2)
+config.protocol = 0
+core.rebuild(sender, config)
+blocked = false
+core.tick(sender, config, now)
+equal(#frames, 1)
+config.protocol = 1
+core.rebuild(sender, config)
+core.tick(sender, config, now)
+equal(#sportFrames, 2)
+now = 59
+core.tick(sender, config, now)
+equal(#sportFrames, 3)
+assert(not sender.error)
 
 -- A rejected address must not starve others; rebuilds must preserve WM fairness.
 reset()
@@ -321,9 +386,10 @@ sportTelemetryPush = function(...)
     local frame = sportFrames[#sportFrames]
     return frame[3] % 256 ~= 0
 end
-for _ = 1, 12 do
+for i = 1, 12 do
     core.rebuild(sender, config)
     tick(sender, config)
+    if i == 1 then now = now + 9 end
 end
 equal(#sportFrames, 12)
 for i = 1, 12 do equal(sportFrames[i][3], 0x5100 + i - 1) end
@@ -332,6 +398,7 @@ sportTelemetryPush = function(...) nativeSport(...); return 1 end
 tick(sender, config)
 assert(sender.error and sender.map[0].dirty)
 sportTelemetryPush = nativeSport
+now = now + 9
 for _ = 1, 2 do tick(sender, config) end
 assert(not sender.error and not sender.map[0].dirty)
 
@@ -355,6 +422,12 @@ equal(sportFrames[#sportFrames][3], 0x5100)
 equal(sportFrames[#sportFrames][4], 0)
 assert(sender.offError)
 blocked = false
+local shutdownAttempts = #sportFrames
+for _ = 1, 9 do
+    tick(sender, config)
+    equal(#sportFrames, shutdownAttempts)
+    assert(sender.offError)
+end
 tick(sender, config)
 equal(sportFrames[#sportFrames][4], 0)
 tick(sender, config)
@@ -391,6 +464,7 @@ equal(sportFrames[#sportFrames][1], 0)
 equal(sportFrames[#sportFrames][3], 0x5100)
 equal(sportFrames[#sportFrames][4], 0)
 blocked = false
+now = now + 9
 tick(sender, config)
 tick(sender, config)
 tick(sender, config)
@@ -876,7 +950,7 @@ for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     equal(rightAligned["1000"], LCD_W - 1)
     for _ = 1, 5 do run(t, EVT_VIRTUAL_NEXT) end
     see("Softwareversion")
-    equal(rightAligned["7"], LCD_W - 1)
+    equal(rightAligned["8"], LCD_W - 1)
     run(t, EVT_VIRTUAL_ENTER)
     see("Softwareversion")
     for _ = 1, 5 do run(t, EVT_VIRTUAL_PREV) end
