@@ -218,9 +218,11 @@ tick(sender, config)
 packet(0, 0xea, 0xa1, 0x09, 2, 0, 4, 1, 1, 64, 0)
 assert(sender.pending and sender.error)
 blocked, inactive = false, true
+now = now + 9
 tick(sender, config)
 assert(sender.pending and sender.error == "CRSF/ELRS inaktiv")
 inactive = false
+now = now + 9
 tick(sender, config)
 assert(not sender.pending and not sender.error)
 hostTable.remove(config.pages)
@@ -230,6 +232,7 @@ tick(sender, config)
 packet(0, 0xea, 0xa1, 0x09, 2, 0, 4, 1, 1, 0, 0)
 equal(#sender.groups, 2)
 blocked = false
+now = now + 9
 tick(sender, config)
 equal(#sender.groups, 1)
 assert(not sender.map[1])
@@ -263,6 +266,7 @@ tick(sender, config)
 equal(frames[2][6], 18)
 equal(sender.cursor, 19)
 blocked = false
+now = now + 9
 tick(sender, config)
 equal(frames[3][6], 18)
 tick(sender, config)
@@ -295,11 +299,11 @@ config.pages[1][2][1][4] = 0
 core.rebuild(sender, config)
 blocked = true
 tick(sender, config)
-assert(sender.error and sender.map[255].dirty)
+assert(sender.error and sender.map[255].failed)
 blocked, inactive = false, true
 now = now + 9
 tick(sender, config)
-assert(sender.error and sender.map[255].dirty)
+assert(sender.error and sender.map[255].failed)
 inactive = false
 now = now + 9
 tick(sender, config)
@@ -328,7 +332,7 @@ equal(#sportFrames, 10)
 equal(sender.failedCount, 2)
 equal(sportFrames[3][3], 0x5100)
 equal(sportFrames[3][4], 1)
-assert(sender.map[0].dirty and sender.map[1].dirty)
+assert(sender.map[0].failed and sender.map[1].failed)
 blocked = false
 now = 100
 core.tick(sender, config, now)
@@ -372,6 +376,180 @@ core.tick(sender, config, now)
 equal(#sportFrames, 3)
 assert(not sender.error)
 
+-- CRSF retries also share the 100 ms delay, including repeated calls at the same time.
+reset()
+config = core.defaults()
+sender = core.sender()
+core.rebuild(sender, config)
+blocked = true
+for time = 0, 99 do
+    core.rebuild(sender, config)
+    core.tick(sender, config, time)
+    core.tick(sender, config, time)
+end
+equal(#frames, 10)
+assert(sender.error and sender.pending)
+blocked = false
+core.tick(sender, config, 100)
+equal(#frames, 11)
+assert(not sender.error and not sender.pending)
+
+-- Retry off retains errors, but only changed states or the normal interval trigger another attempt.
+for protocol = 0, 1 do
+    reset()
+    config = core.defaults()
+    config.protocol, config.autoRetry = protocol, 0
+    sender = core.sender()
+    core.rebuild(sender, config)
+    local sent = protocol == 1 and sportFrames or frames
+    blocked = true
+    core.tick(sender, config, 0)
+    equal(#sent, 1)
+    for time = 1, 29 do
+        core.rebuild(sender, config)
+        core.tick(sender, config, time)
+        core.tick(sender, config, time)
+    end
+    equal(#sent, 1)
+    assert(sender.error and sender.map[0].failed)
+    config.pages[1][2][1][4] = 1
+    core.rebuild(sender, config)
+    core.tick(sender, config, 30)
+    equal(#sent, 2)
+    equal(sent[2][protocol == 1 and 4 or 7], 1)
+    for time = 31, 129 do core.tick(sender, config, time) end
+    equal(#sent, 2)
+    blocked = false
+    core.tick(sender, config, 130)
+    equal(#sent, 3)
+    assert(not sender.error and not sender.map[0].failed)
+    config.pages[1][2][1][4] = 0
+    core.rebuild(sender, config)
+    core.tick(sender, config, 131)
+    equal(#sent, 4)
+    core.tick(sender, config, 230)
+    equal(#sent, 4)
+    core.tick(sender, config, 231)
+    equal(#sent, 5)
+end
+
+-- Switching Auto-Retry changes scheduling without losing the pending state.
+for protocol = 0, 1 do
+    reset()
+    config = core.defaults()
+    config.protocol, config.autoRetry = protocol, 0
+    sender = core.sender()
+    core.rebuild(sender, config)
+    local sent = protocol == 1 and sportFrames or frames
+    blocked = true
+    core.tick(sender, config, 0)
+    config.autoRetry = 1
+    core.rebuild(sender, config)
+    core.tick(sender, config, 5)
+    equal(#sent, 1)
+    core.tick(sender, config, 10)
+    equal(#sent, 2)
+    config.autoRetry = 0
+    core.rebuild(sender, config)
+    core.tick(sender, config, 11)
+    equal(#sent, 2)
+    config.pages[1][2][1][4] = 1
+    core.rebuild(sender, config)
+    core.tick(sender, config, 12)
+    equal(#sent, 3)
+    config.autoRetry = 1
+    core.rebuild(sender, config)
+    core.tick(sender, config, 13)
+    equal(#sent, 3)
+    blocked = false
+    core.tick(sender, config, 22)
+    equal(#sent, 4)
+    assert(not sender.error)
+end
+
+-- Failed CRSF chunks must not block unattempted or newly changed addresses with retry off.
+reset()
+config = {interval = 100, autoRetry = 0, pages = {}}
+for p = 1, 2 do
+    local controls = {}
+    config.pages[p] = {0, controls, "mswNG"}
+    for i = 1, 10 do controls[i] = {"S" .. i, (p - 1) * 10 + i - 1, 1, 0, 0, 0} end
+end
+assert(core.validate(config))
+sender = core.sender()
+core.rebuild(sender, config)
+blocked = true
+core.tick(sender, config, 0)
+equal(frames[1][5], 18)
+blocked = false
+core.tick(sender, config, 1)
+equal(frames[2][5], 2)
+equal(frames[2][6], 18)
+assert(sender.error and sender.failedCount == 18)
+config.pages[1][2][1][4] = 1
+core.rebuild(sender, config)
+core.tick(sender, config, 2)
+packet(0, 0xea, 0xa1, 0x07, 0, 0, 1)
+equal(sender.failedCount, 17)
+assert(sender.error)
+core.tick(sender, config, 99)
+equal(#frames, 3)
+core.tick(sender, config, 100)
+equal(frames[4][5], 17)
+assert(not sender.error)
+
+-- A rejected zero-state CRSF packet must survive cleanup after another address succeeds.
+reset()
+config = core.defaults()
+config.autoRetry = 0
+assert(core.addPage(config))
+config.pages[1][2][1][4], config.pages[2][2][1][4] = 1, 1
+sender = core.sender()
+core.rebuild(sender, config)
+core.tick(sender, config, 0)
+hostTable.remove(config.pages)
+core.rebuild(sender, config)
+blocked = true
+core.tick(sender, config, 1)
+packet(0, 0xea, 0xa1, 0x07, 1, 0, 0)
+config.pages[1][2][1][4] = 0
+core.rebuild(sender, config)
+blocked = false
+core.tick(sender, config, 2)
+packet(0, 0xea, 0xa1, 0x07, 0, 0, 0)
+assert(sender.map[1] and sender.map[1].failed and sender.error)
+core.tick(sender, config, 101)
+packet(0, 0xea, 0xa1, 0x07, 1, 0, 0)
+assert(not sender.map[1] and not sender.error)
+
+-- Shutdowns stay queued and use either the retry delay or the normal interval.
+for protocol = 0, 1 do
+    for autoRetry = 0, 1 do
+        reset()
+        config = core.defaults()
+        config.protocol, config.autoRetry = protocol, autoRetry
+        config.pages[1][2][1][4] = 1
+        sender = core.sender()
+        core.rebuild(sender, config)
+        core.tick(sender, config, 0)
+        local oldFrames = protocol == 1 and sportFrames or frames
+        config.protocol = 1 - protocol
+        core.rebuild(sender, config)
+        blocked = true
+        core.tick(sender, config, 1)
+        equal(#oldFrames, 2)
+        local delay = autoRetry == 1 and 10 or config.interval
+        for time = 2, delay do core.tick(sender, config, time) end
+        equal(#oldFrames, 2)
+        assert(sender.offError and #sender.off[protocol] == 1)
+        blocked = false
+        core.tick(sender, config, delay + 1)
+        equal(#oldFrames, 3)
+        equal(oldFrames[3][protocol == 1 and 4 or 7], 0)
+        assert(not sender.offError and #sender.off[protocol] == 0)
+    end
+end
+
 -- A rejected address must not starve others; rebuilds must preserve WM fairness.
 reset()
 config = core.defaults()
@@ -393,10 +571,10 @@ for i = 1, 12 do
 end
 equal(#sportFrames, 12)
 for i = 1, 12 do equal(sportFrames[i][3], 0x5100 + i - 1) end
-assert(sender.error and sender.map[0].dirty)
+assert(sender.error and sender.map[0].failed)
 sportTelemetryPush = function(...) nativeSport(...); return 1 end
 tick(sender, config)
-assert(sender.error and sender.map[0].dirty)
+assert(sender.error and sender.map[0].failed)
 sportTelemetryPush = nativeSport
 now = now + 9
 for _ = 1, 2 do tick(sender, config) end
@@ -508,7 +686,7 @@ tick(sender, config)
 config.sportAppId = 82
 core.rebuild(sender, config)
 equal(#sender.off[1], 0)
-for key, value in pairs({protocol = 2, sportPhysicalId = 28, sportAppId = 256}) do
+for key, value in pairs({protocol = 2, sportPhysicalId = 28, sportAppId = 256, autoRetry = 2}) do
     local invalidConfig = core.defaults()
     invalidConfig[key] = value
     assert(not core.validate(invalidConfig))
@@ -580,6 +758,7 @@ config.pages[1][3] = "Deck / Licht"
 config.pages[1][2][1][1] = 'Licht "A"'
 config.pages[1][2][1][5] = -101
 config.menuAction = 1
+config.autoRetry = 0
 config.protocol, config.sportPhysicalId, config.sportAppId = 1, 27, 255
 config.pages[1][2][2][6], config.pages[1][2][2][4] = 1, 1
 local saved = finish(storage.save(path, config, 0, 0))
@@ -588,6 +767,7 @@ equal(saved.slot, 1)
 local first = fs[path .. ".a"]
 config.pages[1][2][1][1] = "Heck"
 config.pages[1][3] = "Maschinenraum"
+config.autoRetry = 1
 saved = finish(storage.save(path, config, saved.slot, saved.generation))
 assert(not saved.error)
 equal(saved.slot, 2)
@@ -597,6 +777,7 @@ equal(loaded.result.pages[1][2][1][1], "Heck")
 equal(loaded.result.pages[1][2][1][5], -101)
 equal(loaded.result.pages[1][3], "Maschinenraum")
 equal(loaded.result.menuAction, 1)
+equal(loaded.result.autoRetry, 1)
 equal(loaded.result.protocol, 1)
 equal(loaded.result.sportPhysicalId, 27)
 equal(loaded.result.sportAppId, 255)
@@ -608,6 +789,7 @@ fs[path .. ".b"] = string.gsub(second, "4865636b", "4865636a")
 loaded = finish(storage.load(path))
 assert(loaded.warning and not loaded.error)
 equal(loaded.generation, 1)
+equal(loaded.result.autoRetry, 0)
 fs[path .. ".b"] = second .. "unexpected\n"
 loaded = finish(storage.load(path))
 assert(loaded.warning and not loaded.error)
@@ -677,6 +859,7 @@ fs[path .. ".a"] = legacy .. "E " .. legacySum .. "\n"
 loaded = finish(storage.load(path))
 assert(not loaded.error, loaded.error)
 equal(loaded.result.destination, nil)
+equal(loaded.result.autoRetry, 1)
 equal(loaded.result.pages[1][1], 12)
 equal(loaded.result.pages[1][3], "Funktionen")
 equal(loaded.result.pages[1][2][1][1], "Legacy")
@@ -687,7 +870,7 @@ tick(sender, loaded.result)
 packet(0x00, 0xea, 0xa1, 0x07, 12, 64, 0)
 saved = finish(storage.save(path, loaded.result, loaded.slot, loaded.generation))
 assert(not saved.error, saved.error)
-assert(string.find(fs[path .. ".b"], "MSNG 5 8 1 100 0 0 0 81\n", 1, true) == 1)
+assert(string.find(fs[path .. ".b"], "MSNG 6 8 1 100 0 0 0 81 1\n", 1, true) == 1)
 loaded = finish(storage.load(path))
 assert(not loaded.error, loaded.error)
 equal(loaded.generation, 8)
@@ -719,6 +902,27 @@ equal(loaded.result.sportPhysicalId, 0)
 equal(loaded.result.sportAppId, 81)
 equal(loaded.result.menuAction, 1)
 equal(loaded.result.pages[1][2][1][6], 1)
+
+legacy = "MSNG 5 12 1 100 1 1 27 255\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n"
+legacySum = 0
+for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
+fs[path .. ".b"] = legacy .. "E " .. legacySum .. "\n"
+loaded = finish(storage.load(path))
+assert(not loaded.error, loaded.error)
+equal(loaded.result.autoRetry, 1)
+equal(loaded.result.protocol, 1)
+equal(loaded.result.sportPhysicalId, 27)
+equal(loaded.result.sportAppId, 255)
+
+for _, setting in ipairs({"", " 2"}) do
+    reset()
+    local malformed = "MSNG 6 1 1 100 0 0 0 81" .. setting .. "\nP 0 0 4465636b\n"
+    local sum = 0
+    for i = 1, #malformed do sum = (sum * 33 + string.byte(malformed, i)) % 65521 end
+    fs[storage.path() .. ".a"] = malformed .. "E " .. sum .. "\n"
+    loaded = finish(storage.load(storage.path()))
+    assert(loaded.error and not loaded.result)
+end
 
 for _, fields in ipairs({{4, "0"}, {1, "2"}, {1, ""}}) do
     reset()
@@ -863,7 +1067,7 @@ equal(editor.displayValue(), "CRSF")
 editor.run(EVT_VIRTUAL_NEXT)
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.protocol, 1)
-equal(editor.count(), 10)
+equal(editor.count(), 11)
 for _, setting in ipairs({{8, "sportPhysicalId", 1}, {9, "sportAppId", 82}}) do
     editor.row = setting[1]
     editor.run(EVT_VIRTUAL_ENTER)
@@ -879,11 +1083,33 @@ editor.run(EVT_VIRTUAL_ENTER)
 editor.run(EVT_VIRTUAL_PREV)
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.protocol, 0)
-equal(editor.count(), 8)
+equal(editor.count(), 9)
+editor.run(EVT_VIRTUAL_NEXT)
 editor.run(EVT_VIRTUAL_NEXT)
 equal(editor.run(EVT_VIRTUAL_ENTER), "close")
 editor.run(EVT_VIRTUAL_NEXT)
 equal(editor.row, 1)
+
+for protocol = 0, 1 do
+    app.config.protocol = protocol
+    editor.row = editor.count() - 1
+    local label, value = editor.item(editor.row)
+    equal(label, "Auto-Retry")
+    equal(value, "Ein")
+    editor.run(EVT_VIRTUAL_ENTER)
+    editor.run(EVT_VIRTUAL_PREV)
+    equal(editor.displayValue(), "Aus")
+    editor.run(EVT_VIRTUAL_EXIT)
+    equal(app.config.autoRetry, 1)
+    editor.run(EVT_VIRTUAL_ENTER)
+    editor.run(EVT_VIRTUAL_PREV)
+    editor.run(EVT_VIRTUAL_ENTER)
+    equal(app.config.autoRetry, 0)
+    editor.run(EVT_VIRTUAL_ENTER)
+    editor.run(EVT_VIRTUAL_NEXT)
+    editor.run(EVT_VIRTUAL_ENTER)
+    equal(app.config.autoRetry, 1)
+end
 
 -- A completely empty page remains editable and receives output 1 when adding again.
 app.config.pages[1][2] = {}
@@ -950,7 +1176,7 @@ for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     equal(rightAligned["1000"], LCD_W - 1)
     for _ = 1, 5 do run(t, EVT_VIRTUAL_NEXT) end
     see("Softwareversion")
-    equal(rightAligned["8"], LCD_W - 1)
+    equal(rightAligned["9"], LCD_W - 1)
     run(t, EVT_VIRTUAL_ENTER)
     see("Softwareversion")
     for _ = 1, 5 do run(t, EVT_VIRTUAL_PREV) end

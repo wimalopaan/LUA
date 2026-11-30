@@ -5,7 +5,7 @@
 [cols="1,1,2",options="header"]
 |===
 |Projekt |Version |Download
-|mswNG |8 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v8/mswNG_8.zip[mswNG_8.zip]
+|mswNG |9 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
 |===
 
 Kontakt: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -52,7 +52,7 @@ automatisch mit der Auswahl gescrollt.
 
 == Einstellungen
 
-Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `8`.
+Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `9`.
 Er ist nicht editierbar und unabhaengig von der Version des Speicherformats.
 
 Die globale Einstellung `Menutaste` bestimmt die Aktion auf der Funktionsseite:
@@ -135,7 +135,18 @@ Die CRSF-Zieladresse ist fest auf Broadcast `0x00` eingestellt.
 Die Schalteradressen (0 bis 255) bleiben unabhaengig davon konfigurierbar.
 Das Wiederholintervall ist von 50 bis 10000 ms einstellbar (Standard: 1000 ms).
 Schalterbetaetigungen werden unabhaengig vom Intervall sofort zur Uebertragung
-vorgemerkt. API-/Sendefehler werden angezeigt; ausstehende Daten werden wiederholt versucht.
+vorgemerkt. API-/Sendefehler werden angezeigt.
+`Auto-Retry` gilt modellbezogen fuer beide Protokolle:
+
+* `Ein` (Standard): Abgelehnte Aufrufe werden fruehestens nach 100 ms erneut versucht.
+  Diese Pause gilt je Protokoll gemeinsam fuer alle Adressen und ausstehenden
+  Abschaltungen, auch zwischen Vorder- und Hintergrundaufrufen.
+* `Aus`: Keine zusaetzlichen Wiederholversuche. Neue Schaltzustaende werden sofort
+  versucht; unveraenderte Daten erst wieder nach dem eingestellten Intervall.
+  Abgelehnte Abschaltungen bleiben vorgemerkt und werden im normalen Intervall
+  wiederholt; Abschaltungen des aktuellen Protokolls behalten ihren Vorrang.
+
+Fehler bleiben sichtbar, bis die betroffenen Daten angenommen wurden.
 Eine erfolgreiche Uebergabe an das Sendemodul ist keine Empfangsbestaetigung.
 Sehr kurze Tasterbetaetigungen koennen bei belegter Sendewarteschlange unuebertragen
 bleiben; das Skript stellt nach dem Loslassen keinen verzoegerten Ein-Impuls zu.
@@ -158,10 +169,8 @@ Ein umlaufender Zeiger verarbeitet alle Adressen fair, auch nach abgelehnten
 Sendeversuchen oder Aenderungen anderer Schalter. Nur der Rueckgabewert `true`
 gilt als Annahme. Abgelehnte Adressen bleiben mit ihrem aktuellen Zustand
 ausstehend; der Fehler bleibt auch nach erfolgreichen Sendungen anderer Adressen sichtbar.
-Nach einer Ablehnung warten weitere S.Port-Versuche mindestens 100 ms
-(hoechstens zehn Versuche pro Sekunde). Diese Pause gilt gemeinsam fuer alle
-Adressen und ausstehenden Abschaltungen, auch zwischen Vorder- und Hintergrundaufrufen.
-Neue Schaltzustaende bleiben waehrenddessen vorgemerkt.
+Bei eingeschaltetem Auto-Retry bleiben neue Schaltzustaende waehrend der
+100-ms-Wiederholpause vorgemerkt.
 Das konfigurierte Intervall gilt je Adresse.
 Das angesprochene Geraet darf nicht bereits als Telemetriesensor in EdgeTX
 registriert sein, da dies die Ausgabe blockieren kann. Eine Ablehnung meldet
@@ -186,12 +195,14 @@ Die Dateien `model-<hexkodierter Modellname>.a` und `.b` liegen in `SCRIPTS/LIB/
 Ein umbenanntes Modell erhaelt eine eigene Konfiguration; gleichnamige Modelle
 teilen sich die Dateien.
 Es gibt keine automatische Uebernahme der alten Telemetrie-/Widget-Konfiguration.
-Bestehende mswNG-Konfigurationen in den Dateiformaten 1 bis 4 werden weiterhin gelesen;
+Bestehende mswNG-Konfigurationen in den Dateiformaten 1 bis 5 werden weiterhin gelesen;
 die fruehere CRSF-Zieladresse wird ignoriert. Sie erhalten die Menutastenaktion `Aus`
 und fuer alle Schaltflaechen den Typ `Schalter`, soweit diese Angaben noch fehlen.
-Alle alten Formate verwenden zunaechst CRSF und die Standard-WM-IDs.
-Beim Speichern wird Format 5 mit zusaetzlicher Protokollauswahl und WM-IDs
-ohne CRSF-Zieladresse verwendet. Aeltere Skriptversionen koennen Format 5 nicht lesen.
+Formate 1 bis 4 verwenden zunaechst CRSF und die Standard-WM-IDs;
+Format 5 behaelt seine Protokollauswahl und WM-IDs. Alle alten Formate erhalten
+`Auto-Retry: Ein`.
+Beim Speichern wird Format 6 mit zusaetzlicher Auto-Retry-Einstellung
+ohne CRSF-Zieladresse verwendet. Aeltere Skriptversionen koennen Format 6 nicht lesen.
 
 Gespeichert wird abwechselnd in zwei Dateien mit Generation und Pruefsumme.
 Die zuletzt gueltige Datei bleibt beim Schreiben unangetastet;

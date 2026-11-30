@@ -15,7 +15,7 @@ local function control()
 end
 
 function M.count()
-    if M.screen == "global" then return app.config.protocol == 1 and 10 or 8 end
+    if M.screen == "global" then return app.config.protocol == 1 and 11 or 9 end
     if M.screen == "page" then return #page()[2] + 5 end
     return 7
 end
@@ -37,6 +37,9 @@ function M.item(index)
         if app.config.protocol == 1 then
             if index == 8 then return "Physical-ID", app.config.sportPhysicalId or 0 end
             if index == 9 then return "App-ID", app.config.sportAppId or 0x51 end
+        end
+        if index == M.count() - 1 then
+            return "Auto-Retry", core.retryModes[(app.config.autoRetry or 1) + 1]
         end
         return "Zurueck", ""
     elseif M.screen == "page" then
@@ -128,6 +131,8 @@ local function apply()
             config.menuAction = M.value
         elseif M.row == 7 then
             config.protocol = M.value
+        elseif M.row == M.count() - 1 then
+            config.autoRetry = M.value
         elseif M.row == 8 then
             config.sportPhysicalId = M.value
         else
@@ -164,6 +169,7 @@ local function enter()
         elseif M.row == 4 then choice(config.menuAction or 0, core.menuActions)
         elseif M.row == 5 then return "save"
         elseif M.row == 7 then choice(config.protocol or 0, core.protocols)
+        elseif M.row == M.count() - 1 then choice(config.autoRetry or 1, core.retryModes)
         elseif M.row == 8 and config.protocol == 1 then number(config.sportPhysicalId or 0, 0, 27)
         elseif M.row == 9 and config.protocol == 1 then number(config.sportAppId or 0x51, 0, 255)
         elseif M.row == M.count() then return "close" end

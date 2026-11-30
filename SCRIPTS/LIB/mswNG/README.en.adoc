@@ -5,7 +5,7 @@ link:README.adoc[Deutsch] | *English*
 [cols="1,1,2",options="header"]
 |===
 |Project |Version |Download
-|mswNG |8 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v8/mswNG_8.zip[mswNG_8.zip]
+|mswNG |9 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
 |===
 
 Contact: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -54,7 +54,7 @@ with the selection.
 
 == Settings
 
-`Softwareversion` displays the software version, currently `8`.
+`Softwareversion` displays the software version, currently `9`.
 It is read-only and independent of the storage format version.
 
 The global `Menutaste` setting determines the menu key's action on the operating page:
@@ -135,7 +135,18 @@ The CRSF destination is fixed to broadcast `0x00`.
 Switch addresses (0 through 255) remain independently configurable.
 The repeat interval ranges from 50 to 10000 ms (default: 1000 ms).
 Switch changes are immediately scheduled for transmission regardless of the interval.
-API/transmission errors are displayed; pending data is retried.
+API/transmission errors are displayed.
+`Auto-Retry` is stored per model and applies to both protocols:
+
+* `Ein` (default): Rejected calls are retried no sooner than 100 ms later.
+  This delay is shared per protocol by all addresses and pending shutdowns,
+  including foreground and background calls.
+* `Aus`: No additional retries. New switch states are attempted immediately;
+  unchanged data is attempted again only after the configured interval.
+  Rejected shutdowns remain pending and are retried at the normal interval;
+  shutdowns for the current protocol retain priority.
+
+Errors remain visible until the affected data has been accepted.
 Successful handoff to the RF module is not a receiver acknowledgement.
 Very short momentary presses may not be transmitted when the transmit queue is full;
 the script does not deliver a delayed on-pulse after release.
@@ -158,10 +169,8 @@ A rotating cursor processes all addresses fairly, including after rejected
 transmissions or changes to other switches. Only return value `true` counts
 as acceptance. Rejected addresses remain pending with their current state;
 the error remains visible even after successful transmissions to other addresses.
-After a rejection, further S.Port attempts wait at least 100 ms
-(at most ten attempts per second). This delay is shared by all addresses
-and pending shutdowns, including foreground and background calls.
-New switch states remain pending during this delay.
+With Auto-Retry enabled, new switch states remain pending during the
+100 ms retry delay.
 The configured interval applies per address.
 The target device must not already be registered as a telemetry sensor in EdgeTX,
 as this can block output. Rejections therefore report RF configuration,
@@ -184,12 +193,14 @@ to the current session; an asterisk marks unsaved changes.
 Files `model-<hex-encoded model name>.a` and `.b` are stored in `SCRIPTS/LIB/mswNG`.
 Renaming a model creates a separate configuration; models with identical names share files.
 Old telemetry/widget configurations are not imported automatically.
-Existing mswNG configurations in formats 1 through 4 remain readable;
+Existing mswNG configurations in formats 1 through 5 remain readable;
 the former CRSF destination is ignored. They receive menu-key action `Aus`
 and control type `Schalter` where these fields are missing.
-All old formats initially use CRSF and the default WM IDs.
-Saving uses format 5, with protocol selection and WM IDs but no CRSF destination.
-Older script versions cannot read format 5.
+Formats 1 through 4 initially use CRSF and the default WM IDs;
+format 5 retains its protocol selection and WM IDs. All old formats receive
+`Auto-Retry: Ein`.
+Saving uses format 6, adding the Auto-Retry setting and no CRSF destination.
+Older script versions cannot read format 6.
 
 Storage alternates between two files with a generation number and checksum.
 The last valid file remains untouched while writing;

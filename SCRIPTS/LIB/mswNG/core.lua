@@ -5,6 +5,7 @@ local M = {maxPages = 4, maxSwitches = 12, nameLength = 12, titleLength = 20, de
 M.menuActions = {"Aus", "Bedienung", "Naechste Seite", "Setup"}
 M.controlTypes = {"Schalter", "Taster"}
 M.protocols = {"CRSF", "S.Port WM"}
+M.retryModes = {"Aus", "Ein"}
 
 function M.remove(items, index)
     local count = #items
@@ -57,7 +58,7 @@ function M.addPage(config)
 end
 
 function M.defaults()
-    local config = {pages = {}, interval = 100, menuAction = 0,
+    local config = {pages = {}, interval = 100, menuAction = 0, autoRetry = 1,
                     protocol = 0, sportPhysicalId = 0, sportAppId = 0x51}
     M.addPage(config)
     return config
@@ -77,6 +78,7 @@ function M.validate(config)
         or (config.protocol ~= nil and not integer(config.protocol, 0, 1))
         or (config.sportPhysicalId ~= nil and not integer(config.sportPhysicalId, 0, 27))
         or (config.sportAppId ~= nil and not integer(config.sportAppId, 0, 255))
+        or (config.autoRetry ~= nil and not integer(config.autoRetry, 0, 1))
         or #config.pages < 1 or #config.pages > M.maxPages then
         return nil, "Ungueltige Einstellungen"
     end
@@ -208,54 +210,111 @@ function M.poll(sender, config)
     if changed then M.rebuild(sender, config) end
 end
 
+local function due(group, config, now)
+    return group.dirty or (config.autoRetry ~= 0 and group.failed)
+        or now < group.last or now - group.last >= config.interval
+end
+
+local function recordGroup(sender, group, now, queued, reason)
+    group.last, group.dirty = now, false
+    if queued then
+        group.active = group.value ~= 0
+        if group.failed then sender.failedCount = sender.failedCount - 1 end
+        group.failed = nil
+    else
+        if not group.failed then sender.failedCount = sender.failedCount + 1 end
+        group.failed = reason
+    end
+end
+
+local function pendingError(sender)
+    if sender.failedCount > 0 then
+        for _, group in ipairs(sender.groups) do
+            if group.failed then return group.failed end
+        end
+    end
+end
+
+local function retryReady(config, failedAt, now)
+    return config.autoRetry == 0 or not failedAt or now < failedAt or now - failedAt >= 10
+end
+
+local function pushCRSF(sender, config, now, payload)
+    if not retryReady(config, sender.crsfFailedAt, now) then return end
+    local queued = crossfireTelemetryPush(0x32, payload)
+    sender.crsfFailedAt = not queued and now or nil
+    return not not queued, queued == nil and "CRSF/ELRS inaktiv" or "CRSF FIFO belegt"
+end
+
 local function tickCRSF(sender, config, now)
     if type(crossfireTelemetryPush) ~= "function" then
         sender.error = "CRSF API fehlt"
         return
     end
-    if not sender.pending and now >= sender.last and now - sender.last < config.interval then return end
+    sender.error = pendingError(sender)
+    local autoRetry = config.autoRetry ~= 0
+    if autoRetry and not sender.pending and now >= sender.last
+        and now - sender.last < config.interval then return end
     local groups, payload = sender.groups, sender.payload
     if #groups == 0 then sender.error = nil; return end
-    local count = math.min(18, #groups - sender.cursor + 1)
     for i = #payload, 1, -1 do payload[i] = nil end
-    payload[1], payload[2], payload[3] = 0x00, 0xea, 0xa1
-    payload[4] = count == 1 and 0x07 or 0x09
-    if count > 1 then payload[5] = count end
-    for i = sender.cursor, sender.cursor + count - 1 do
-        local group = groups[i]
-        payload[#payload + 1] = group.address
-        payload[#payload + 1] = math.floor(group.value / 256)
-        payload[#payload + 1] = group.value % 256
+    payload[1], payload[2], payload[3], payload[4] = 0x00, 0xea, 0xa1, 0x07
+    local count, scanned = 0, 0
+    local limit = autoRetry and (#groups - sender.cursor + 1) or #groups
+    for offset = 0, limit - 1 do
+        local group = groups[(sender.cursor + offset - 1) % #groups + 1]
+        scanned = offset + 1
+        if autoRetry or due(group, config, now) then
+            payload[#payload + 1] = group.address
+            payload[#payload + 1] = math.floor(group.value / 256)
+            payload[#payload + 1] = group.value % 256
+            count = count + 1
+            if count == 18 then break end
+        end
     end
-    local queued = crossfireTelemetryPush(0x32, payload)
-    if not queued then
-        sender.error = queued == nil and "CRSF/ELRS inaktiv" or "CRSF FIFO belegt"
+    if count == 0 then return end
+    if count > 1 then
+        for i = #payload, 5, -1 do payload[i + 1] = payload[i] end
+        payload[4], payload[5] = 0x09, count
+    end
+    local queued, reason = pushCRSF(sender, config, now, payload)
+    if queued == nil then return end
+    for i = count == 1 and 5 or 6, #payload, 3 do
+        recordGroup(sender, sender.map[payload[i]], now, queued, reason)
+    end
+    sender.error = pendingError(sender)
+    if not queued and autoRetry then
+        sender.pending = true
         return
     end
-    sender.error = nil
-    for i = sender.cursor, sender.cursor + count - 1 do
-        groups[i].active = groups[i].value ~= 0
+    sender.cursor = sender.cursor + scanned
+    if autoRetry then
+        sender.pending = sender.cursor <= #groups
+        if not sender.pending then sender.cursor, sender.last = 1, now end
+    else
+        sender.cursor = (sender.cursor - 1) % #groups + 1
+        sender.pending = sender.failedCount > 0
+        for _, group in ipairs(groups) do
+            if group.dirty then sender.pending = true; break end
+        end
     end
-    sender.cursor = sender.cursor + count
-    if sender.cursor > #groups then
+    if queued and (not autoRetry or not sender.pending) then
         for i = #groups, 1, -1 do
-            if not groups[i].used then
-                sender.map[groups[i].address] = nil
+            local group = groups[i]
+            if not group.used and not group.dirty and not group.failed and not group.active then
+                sender.map[group.address] = nil
                 M.remove(groups, i)
+                if i < sender.cursor then sender.cursor = sender.cursor - 1 end
             end
         end
-        sender.cursor, sender.last, sender.pending = 1, now, false
-    else
-        sender.pending = true
+        sender.cursor = #groups > 0 and (sender.cursor - 1) % #groups + 1 or 1
     end
 end
 
 local sportError = "S.Port: HF/FIFO/Sensor pruefen"
 
-local function pushSport(sender, now, physicalId, appId, address, value)
-    local failedAt = sender.sportFailedAt
-    -- Return nil during the shared 100 ms retry delay, including shutdown packets.
-    if failedAt and now >= failedAt and now - failedAt < 10 then return end
+local function pushSport(sender, config, now, physicalId, appId, address, value)
+    if not retryReady(config, sender.sportFailedAt, now) then return end
     local queued = type(sportTelemetryPush) == "function"
         and sportTelemetryPush(physicalId, 0x31, appId * 256 + address, value) == true
     sender.sportFailedAt = not queued and now or nil
@@ -264,33 +323,24 @@ end
 
 local function tickSport(sender, config, now)
     if type(sportTelemetryPush) ~= "function" then sender.error = "S.Port API fehlt"; return end
-    sender.error = sender.failedCount > 0 and sportError or nil
+    sender.error = pendingError(sender)
     local groups = sender.groups
     for offset = 0, math.min(8, #groups) - 1 do
         local index = (sender.cursor + offset - 1) % #groups + 1
         local group = groups[index]
-        if group.dirty or now < group.last or now - group.last >= config.interval then
-            local queued = pushSport(sender, now, sender.physicalId, sender.appId, group.address, group.value)
+        if due(group, config, now) then
+            local queued = pushSport(sender, config, now, sender.physicalId, sender.appId, group.address, group.value)
             if queued == nil then return end
             sender.cursor = index % #groups + 1
-            if queued then
-                group.last, group.dirty, group.active = now, false, group.value ~= 0
-                if group.failed then
-                    group.failed = nil
-                    sender.failedCount = sender.failedCount - 1
-                end
-            elseif not group.failed then
-                group.failed = true
-                sender.failedCount = sender.failedCount + 1
-            end
-            sender.error = sender.failedCount > 0 and sportError or nil
+            recordGroup(sender, group, now, queued, sportError)
+            sender.error = pendingError(sender)
             return
         end
     end
     sender.cursor = #groups > 0 and (sender.cursor + math.min(8, #groups) - 1) % #groups + 1 or 1
 end
 
-local function tickOff(sender, now)
+local function tickOff(sender, config, now)
     local protocol = sender.protocol
     if #sender.off[protocol] == 0 then
         if sender.offTurn then sender.offTurn = false; return end
@@ -300,21 +350,24 @@ local function tickOff(sender, now)
     end
     local queue = sender.off[protocol]
     local item, queued = queue[1]
+    if config.autoRetry == 0 and item.last and now >= item.last
+        and now - item.last < config.interval then return true end
     if protocol == 1 then
-        queued = pushSport(sender, now, item.physicalId, item.appId, item.address, 0)
+        queued = pushSport(sender, config, now, item.physicalId, item.appId, item.address, 0)
     elseif type(crossfireTelemetryPush) == "function" then
         local payload = sender.payload
         for i = #payload, 1, -1 do payload[i] = nil end
         payload[1], payload[2], payload[3], payload[4] = 0, 0xea, 0xa1, 0x07
         payload[5], payload[6], payload[7] = item.address, 0, 0
-        queued = crossfireTelemetryPush(0x32, payload) == true
+        queued = pushCRSF(sender, config, now, payload)
     end
+    if queued ~= nil then item.last = now end
     if queued then M.remove(queue, 1) end
     return true
 end
 
 function M.tick(sender, config, now)
-    if not tickOff(sender, now) then
+    if not tickOff(sender, config, now) then
         if sender.protocol == 1 then tickSport(sender, config, now)
         else tickCRSF(sender, config, now) end
     end

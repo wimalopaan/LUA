@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Wilhelm Meier
 -- Host-only memory regression check: lua ../LIB/mswNG/tests/memory.lua
+-- Optional arguments: crsf|sport no-retry
 
 local root = string.match(arg[0], "^(.*)tests/") or ""
 local hostIO = io
@@ -9,6 +10,7 @@ local core = assert(loadfile(root .. "core.lua"))()
 local storage = assert(loadfile(root .. "storage.lua"))(core)
 local config = core.defaults()
 config.protocol = arg[1] == "sport" and 1 or 0
+if arg[2] == "no-retry" then config.autoRetry = 0 end
 config.menuAction = 3
 for _ = 1, 3 do assert(core.addPage(config)) end
 for p, page in ipairs(config.pages) do

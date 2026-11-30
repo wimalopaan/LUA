@@ -23,9 +23,9 @@ Wilhelm Meier <wilhelm.wm.meier@googlemail.com>
 |Projekt |Version |Sender / Anwendung |Download
 
 |mswNG
-|8
+|9
 |Monochrome Sender: Telemetrie-Skript und eigenstaendiges Tool
-|https://github.com/wimalopaan/LUA/releases/download/mswNG-v8/mswNG_8.zip[mswNG_8.zip]
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
 
 |lvglMultiSwNG
 |6

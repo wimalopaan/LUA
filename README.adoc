@@ -22,9 +22,9 @@ link:README.de.adoc[Deutsch] | *English*
 |Project |Version |Radios / application |Download
 
 |mswNG
-|8
+|9
 |Monochrome radios: telemetry script and standalone tool
-|https://github.com/wimalopaan/LUA/releases/download/mswNG-v8/mswNG_8.zip[mswNG_8.zip]
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
 
 |lvglMultiSwNG
 |6
