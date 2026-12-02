@@ -26,7 +26,7 @@ local function reset()
     switchValues = {}
     sportFrames = {}
     sportTelemetryPush = function(physicalId, primitive, dataId, value)
-        sportFrames[#sportFrames + 1] = {physicalId, primitive, dataId, value}
+        sportFrames[#sportFrames + 1] = {physicalId, primitive, dataId, value, at = now}
         if inactive then return nil end
         return not blocked
     end
@@ -75,6 +75,7 @@ local function reset()
             assert(value >= 0 and value <= 255 and value % 1 == 0)
             copy[i] = value
         end
+        copy.at = now
         frames[#frames + 1] = copy
         if inactive then return nil end
         return not blocked
@@ -129,8 +130,17 @@ local function packet(...)
     for i, value in ipairs(expected) do equal(frames[#frames][i], value) end
 end
 
+local function crsfValue(address)
+    for i = #frames, 1, -1 do
+        local frame = frames[i]
+        for offset = frame[4] == 0x07 and 5 or 6, #frame, 3 do
+            if frame[offset] == address then return frame[offset + 1] * 256 + frame[offset + 2] end
+        end
+    end
+end
+
 local function tick(sender, config)
-    now = now + 1
+    now = now + (config.interpacketpause or 10)
     local count = #frames + #sportFrames
     core.tick(sender, config, now)
     assert(#frames + #sportFrames <= count + 1, "More than one packet per tick")
@@ -142,7 +152,7 @@ local function run(tool, event)
     local result = tool.run(event or 0)
     debug.sethook()
     peakInstructions = math.max(peakInstructions, instructions)
-    now = now + 1
+    now = now + 10
     return result
 end
 
@@ -150,7 +160,10 @@ local function tool(telemetry)
     local entry = telemetry and "../../TELEMETRY/mswNG.lua" or "../../TOOLS/mswNG.lua"
     local t = assert(loadfile(root .. entry))()
     t.init()
-    for _ = 1, 300 do run(t) end
+    for _ = 1, 300 do
+        if t.background then t.background() end
+        run(t)
+    end
     return t
 end
 
@@ -159,7 +172,7 @@ local function background(t)
     lcd = setmetatable({}, {__index = function() error("LCD accessed in background") end})
     t.background()
     lcd = savedLCD
-    now = now + 1
+    now = now + 10
 end
 
 local function see(fragment)
@@ -215,7 +228,7 @@ config.pages[2][2][8][4] = 1
 core.rebuild(sender, config)
 blocked = true
 tick(sender, config)
-packet(0, 0xea, 0xa1, 0x09, 2, 0, 4, 1, 1, 64, 0)
+packet(0, 0xea, 0xa1, 0x07, 1, 64, 0)
 assert(sender.pending and sender.error)
 blocked, inactive = false, true
 now = now + 9
@@ -229,7 +242,7 @@ hostTable.remove(config.pages)
 core.rebuild(sender, config)
 blocked = true
 tick(sender, config)
-packet(0, 0xea, 0xa1, 0x09, 2, 0, 4, 1, 1, 0, 0)
+packet(0, 0xea, 0xa1, 0x07, 1, 0, 0)
 equal(#sender.groups, 2)
 blocked = false
 now = now + 9
@@ -247,7 +260,7 @@ tick(sender, config)
 packet(0, 0xea, 0xa1, 0x09, 2, 0, 0, 0, 42, 0, 0)
 equal(sender.groups[1].address, 42)
 
--- Forty-eight addresses require three bounded packets; a full FIFO must retry the same chunk.
+-- Forty-eight addresses use bounded packets; new states take precedence over failed chunks.
 reset()
 config = {interval = 100, pages = {}}
 for p = 1, 4 do
@@ -268,7 +281,7 @@ equal(sender.cursor, 19)
 blocked = false
 now = now + 9
 tick(sender, config)
-equal(frames[3][6], 18)
+equal(frames[3][6], 36)
 tick(sender, config)
 equal(frames[4][5], 12)
 assert(not sender.pending)
@@ -337,17 +350,25 @@ blocked = false
 now = 100
 core.tick(sender, config, now)
 equal(#sportFrames, 11)
+equal(sportFrames[11][3], 0x5100)
 equal(sportFrames[11][4], 1)
 core.tick(sender, config, now)
+equal(#sportFrames, 11)
+now = 110
+core.tick(sender, config, now)
 equal(#sportFrames, 12)
+equal(sportFrames[12][4], 0)
 assert(not sender.error and not sender.map[0].dirty and not sender.map[1].dirty)
 config.pages[1][2][1][4] = 0
 core.rebuild(sender, config)
 core.tick(sender, config, now)
+equal(#sportFrames, 12)
+now = 120
+core.tick(sender, config, now)
 equal(#sportFrames, 13)
 equal(sportFrames[13][4], 0)
 
--- A backwards clock restarts the retry delay; S.Port backoff must not delay CRSF.
+-- A backwards clock restarts the pause, which is shared across protocol changes.
 reset()
 config = core.defaults()
 config.protocol = 1
@@ -366,12 +387,18 @@ config.protocol = 0
 core.rebuild(sender, config)
 blocked = false
 core.tick(sender, config, now)
+equal(#frames, 0)
+now = 59
+core.tick(sender, config, now)
 equal(#frames, 1)
 config.protocol = 1
 core.rebuild(sender, config)
 core.tick(sender, config, now)
 equal(#sportFrames, 2)
-now = 59
+now = 68
+core.tick(sender, config, now)
+equal(#sportFrames, 2)
+now = 69
 core.tick(sender, config, now)
 equal(#sportFrames, 3)
 assert(not sender.error)
@@ -393,6 +420,142 @@ blocked = false
 core.tick(sender, config, 100)
 equal(#frames, 11)
 assert(not sender.error and not sender.pending)
+
+-- Every actual push observes the configured pause, including success, rejection and unavailable RF.
+for protocol = 0, 1 do
+    for autoRetry = 0, 1 do
+        reset()
+        config = core.defaults()
+        config.protocol, config.autoRetry = protocol, autoRetry
+        config.interval, config.interpacketpause = 20, 7
+        sender = core.sender()
+        core.rebuild(sender, config)
+        local sent = protocol == 1 and sportFrames or frames
+        local function step(time)
+            now = time
+            core.tick(sender, config, now)
+            core.tick(sender, config, now)
+        end
+        step(0)
+        for time = 1, 6 do
+            config.pages[1][2][1][4] = time < 3 and 0 or 1
+            core.rebuild(sender, config)
+            step(time)
+        end
+        equal(#sent, 1)
+        step(7)
+        equal(#sent, 2)
+        equal(sent[2][protocol == 1 and 4 or 7], 1)
+        for time = 8, 26 do step(time) end
+        equal(#sent, 2)
+        step(27)
+        equal(#sent, 3)
+        blocked = true
+        config.pages[1][2][1][4] = 0
+        core.rebuild(sender, config)
+        for time = 28, 33 do step(time) end
+        equal(#sent, 3)
+        step(34)
+        equal(#sent, 4)
+        assert(sender.error)
+        local retryAt = 34 + (autoRetry == 1 and config.interpacketpause or config.interval)
+        for time = 35, retryAt - 1 do step(time) end
+        equal(#sent, 4)
+        blocked, inactive = false, true
+        step(retryAt)
+        equal(#sent, 5)
+        local successAt = retryAt + (autoRetry == 1 and config.interpacketpause or config.interval)
+        for time = retryAt + 1, successAt - 1 do step(time) end
+        equal(#sent, 5)
+        inactive = false
+        step(successAt)
+        equal(#sent, 6)
+        assert(not sender.error)
+        for i = 2, #sent do assert(sent[i].at - sent[i - 1].at >= config.interpacketpause) end
+    end
+end
+
+-- CRSF repeat deadlines belong to individual addresses, not to an entire multi-packet cycle.
+for autoRetry = 0, 1 do
+    reset()
+    config = core.defaults()
+    config.autoRetry, config.interval, config.interpacketpause = autoRetry, 23, 7
+    config.pages = {}
+    for p = 1, 2 do
+        local controls = {}
+        config.pages[p] = {0, controls, "mswNG"}
+        for i = 1, 10 do controls[i] = {"S" .. i, (p - 1) * 10 + i - 1, 1, 0, 0, 0} end
+    end
+    sender = core.sender()
+    core.rebuild(sender, config)
+    for time = 0, 37 do
+        now = time
+        if time == 8 then
+            config.pages[2][2][10][4] = 1
+            core.rebuild(sender, config)
+        end
+        core.tick(sender, config, now)
+        core.tick(sender, config, now)
+    end
+    equal(#frames, 6)
+    for i, time in ipairs({0, 7, 14, 23, 30, 37}) do equal(frames[i].at, time) end
+    equal(frames[1][5], 18)
+    equal(frames[2][5], 2)
+    equal(frames[3][4], 0x07)
+    equal(frames[3][5], 19)
+    equal(frames[4][5], 18)
+    equal(frames[5][4], 0x07)
+    equal(frames[5][5], 18)
+    packet(0, 0xea, 0xa1, 0x07, 19, 0, 1)
+end
+
+-- A changed address takes precedence over an unchanged address whose interval has expired.
+for protocol = 0, 1 do
+    reset()
+    config = core.defaults()
+    config.protocol, config.interval, config.interpacketpause = protocol, 14, 7
+    assert(core.addPage(config))
+    sender = core.sender()
+    core.rebuild(sender, config)
+    core.tick(sender, config, 0)
+    core.tick(sender, config, 7)
+    config.pages[2][2][1][4] = 1
+    core.rebuild(sender, config)
+    core.tick(sender, config, 14)
+    if protocol == 1 then
+        equal(sportFrames[#sportFrames][3], 0x5101)
+        equal(sportFrames[#sportFrames][4], 1)
+    else
+        packet(0, 0xea, 0xa1, 0x09, 2, 1, 0, 1, 0, 0, 0)
+    end
+end
+
+-- Successful sends and shutdowns retain a single pause across repeated protocol changes.
+reset()
+config = core.defaults()
+config.interpacketpause = 7
+config.pages[1][2][1][4] = 1
+sender = core.sender()
+core.rebuild(sender, config)
+for time = 0, 28 do
+    now = time
+    if time == 1 or time == 15 then
+        config.protocol = 1 - config.protocol
+        core.rebuild(sender, config)
+    end
+    core.tick(sender, config, now)
+    core.tick(sender, config, now)
+end
+equal(#frames, 3)
+equal(#sportFrames, 2)
+equal(frames[1].at, 0)
+equal(frames[2].at, 7)
+equal(sportFrames[1].at, 14)
+equal(sportFrames[2].at, 21)
+equal(frames[3].at, 28)
+equal(frames[2][7], 0)
+equal(sportFrames[2][4], 0)
+assert(not sender.offError)
 
 -- Retry off retains errors, but only changed states or the normal interval trigger another attempt.
 for protocol = 0, 1 do
@@ -426,10 +589,12 @@ for protocol = 0, 1 do
     config.pages[1][2][1][4] = 0
     core.rebuild(sender, config)
     core.tick(sender, config, 131)
+    equal(#sent, 3)
+    core.tick(sender, config, 140)
     equal(#sent, 4)
-    core.tick(sender, config, 230)
+    core.tick(sender, config, 239)
     equal(#sent, 4)
-    core.tick(sender, config, 231)
+    core.tick(sender, config, 240)
     equal(#sent, 5)
 end
 
@@ -456,13 +621,15 @@ for protocol = 0, 1 do
     config.pages[1][2][1][4] = 1
     core.rebuild(sender, config)
     core.tick(sender, config, 12)
+    equal(#sent, 2)
+    core.tick(sender, config, 20)
     equal(#sent, 3)
     config.autoRetry = 1
     core.rebuild(sender, config)
-    core.tick(sender, config, 13)
+    core.tick(sender, config, 21)
     equal(#sent, 3)
     blocked = false
-    core.tick(sender, config, 22)
+    core.tick(sender, config, 30)
     equal(#sent, 4)
     assert(not sender.error)
 end
@@ -482,13 +649,13 @@ blocked = true
 core.tick(sender, config, 0)
 equal(frames[1][5], 18)
 blocked = false
-core.tick(sender, config, 1)
+core.tick(sender, config, 10)
 equal(frames[2][5], 2)
 equal(frames[2][6], 18)
 assert(sender.error and sender.failedCount == 18)
 config.pages[1][2][1][4] = 1
 core.rebuild(sender, config)
-core.tick(sender, config, 2)
+core.tick(sender, config, 20)
 packet(0, 0xea, 0xa1, 0x07, 0, 0, 1)
 equal(sender.failedCount, 17)
 assert(sender.error)
@@ -510,15 +677,15 @@ core.tick(sender, config, 0)
 hostTable.remove(config.pages)
 core.rebuild(sender, config)
 blocked = true
-core.tick(sender, config, 1)
+core.tick(sender, config, 10)
 packet(0, 0xea, 0xa1, 0x07, 1, 0, 0)
 config.pages[1][2][1][4] = 0
 core.rebuild(sender, config)
 blocked = false
-core.tick(sender, config, 2)
+core.tick(sender, config, 20)
 packet(0, 0xea, 0xa1, 0x07, 0, 0, 0)
 assert(sender.map[1] and sender.map[1].failed and sender.error)
-core.tick(sender, config, 101)
+core.tick(sender, config, 110)
 packet(0, 0xea, 0xa1, 0x07, 1, 0, 0)
 assert(not sender.map[1] and not sender.error)
 
@@ -536,14 +703,15 @@ for protocol = 0, 1 do
         config.protocol = 1 - protocol
         core.rebuild(sender, config)
         blocked = true
-        core.tick(sender, config, 1)
+        core.tick(sender, config, config.interpacketpause)
         equal(#oldFrames, 2)
-        local delay = autoRetry == 1 and 10 or config.interval
-        for time = 2, delay do core.tick(sender, config, time) end
+        local retryAt = config.interpacketpause + (autoRetry == 1 and config.interpacketpause or config.interval)
+        for time = config.interpacketpause + 1, retryAt - 1 do core.tick(sender, config, time) end
         equal(#oldFrames, 2)
         assert(sender.offError and #sender.off[protocol] == 1)
         blocked = false
-        core.tick(sender, config, delay + 1)
+        core.tick(sender, config, retryAt)
+        core.tick(sender, config, retryAt + config.interpacketpause)
         equal(#oldFrames, 3)
         equal(oldFrames[3][protocol == 1 and 4 or 7], 0)
         assert(not sender.offError and #sender.off[protocol] == 0)
@@ -553,7 +721,7 @@ end
 -- A rejected address must not starve others; rebuilds must preserve WM fairness.
 reset()
 config = core.defaults()
-config.protocol = 1
+config.protocol, config.interval = 1, 1000
 config.pages[1][2] = {}
 for i = 1, 12 do config.pages[1][2][i] = {"S" .. i, i - 1, 1, 1, 0, 0} end
 sender = core.sender()
@@ -602,7 +770,8 @@ assert(sender.offError)
 blocked = false
 local shutdownAttempts = #sportFrames
 for _ = 1, 9 do
-    tick(sender, config)
+    now = now + 1
+    core.tick(sender, config, now)
     equal(#sportFrames, shutdownAttempts)
     assert(sender.offError)
 end
@@ -686,7 +855,7 @@ tick(sender, config)
 config.sportAppId = 82
 core.rebuild(sender, config)
 equal(#sender.off[1], 0)
-for key, value in pairs({protocol = 2, sportPhysicalId = 28, sportAppId = 256, autoRetry = 2}) do
+for key, value in pairs({protocol = 2, sportPhysicalId = 28, sportAppId = 256, autoRetry = 2, interpacketpause = 0}) do
     local invalidConfig = core.defaults()
     invalidConfig[key] = value
     assert(not core.validate(invalidConfig))
@@ -758,6 +927,7 @@ config.pages[1][3] = "Deck / Licht"
 config.pages[1][2][1][1] = 'Licht "A"'
 config.pages[1][2][1][5] = -101
 config.menuAction = 1
+config.interpacketpause = 7
 config.autoRetry = 0
 config.protocol, config.sportPhysicalId, config.sportAppId = 1, 27, 255
 config.pages[1][2][2][6], config.pages[1][2][2][4] = 1, 1
@@ -777,6 +947,7 @@ equal(loaded.result.pages[1][2][1][1], "Heck")
 equal(loaded.result.pages[1][2][1][5], -101)
 equal(loaded.result.pages[1][3], "Maschinenraum")
 equal(loaded.result.menuAction, 1)
+equal(loaded.result.interpacketpause, 7)
 equal(loaded.result.autoRetry, 1)
 equal(loaded.result.protocol, 1)
 equal(loaded.result.sportPhysicalId, 27)
@@ -849,70 +1020,62 @@ end
 string.gsub = nativeGsub
 equal(handles, 0)
 
--- Existing mswNG files keep their settings but always send to broadcast.
+-- Unsupported storage formats are rejected even with a valid checksum.
+for _, old in ipairs({
+    "MSNG 1 7 1 100 238\nP 12 1\nS -1 8 0 4c6567616379\n",
+    "MSNG 2 9 1 100\nP 12 1\nS -1 8 0 4c6567616379\n",
+    "MSNG 3 10 1 100\nP 12 1 4465636b\nS -1 8 0 4c6567616379\n",
+    "MSNG 4 11 1 100 1\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n",
+    "MSNG 5 12 1 100 1 1 27 255\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n",
+}) do
+    reset()
+    local sum = 0
+    for i = 1, #old do sum = (sum * 33 + string.byte(old, i)) % 65521 end
+    fs[storage.path() .. ".a"] = old .. "E " .. sum .. "\n"
+    loaded = finish(storage.load(storage.path()))
+    assert(loaded.error and not loaded.result)
+    equal(handles, 0)
+end
+
+-- Format 6 retains its settings and gains the default packet pause when upgraded to format 7.
 reset()
 path = storage.path()
-local legacy = "MSNG 1 7 1 100 238\nP 12 1\nS -1 8 0 4c6567616379\n"
+local legacy = "MSNG 6 13 1 100 1 1 27 255 0\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n"
 local legacySum = 0
 for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
 fs[path .. ".a"] = legacy .. "E " .. legacySum .. "\n"
 loaded = finish(storage.load(path))
 assert(not loaded.error, loaded.error)
-equal(loaded.result.destination, nil)
-equal(loaded.result.autoRetry, 1)
-equal(loaded.result.pages[1][1], 12)
-equal(loaded.result.pages[1][3], "Funktionen")
-equal(loaded.result.pages[1][2][1][1], "Legacy")
-loaded.result.pages[1][2][1][4] = 1
-sender = core.sender()
-core.rebuild(sender, loaded.result)
-tick(sender, loaded.result)
-packet(0x00, 0xea, 0xa1, 0x07, 12, 64, 0)
-saved = finish(storage.save(path, loaded.result, loaded.slot, loaded.generation))
-assert(not saved.error, saved.error)
-assert(string.find(fs[path .. ".b"], "MSNG 6 8 1 100 0 0 0 81 1\n", 1, true) == 1)
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.generation, 8)
-legacy = "MSNG 2 9 1 100\nP 12 1\nS -1 8 0 4c6567616379\n"
-legacySum = 0
-for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
-fs[path .. ".a"] = legacy .. "E " .. legacySum .. "\n"
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.generation, 9)
-equal(loaded.result.pages[1][3], "Funktionen")
-legacy = "MSNG 3 10 1 100\nP 12 1 4465636b\nS -1 8 0 4c6567616379\n"
-legacySum = 0
-for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
-fs[path .. ".b"] = legacy .. "E " .. legacySum .. "\n"
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.result.pages[1][3], "Deck")
-equal(loaded.result.menuAction, 0)
-equal(loaded.result.pages[1][2][1][6], 0)
-legacy = "MSNG 4 11 1 100 1\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n"
-legacySum = 0
-for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
-fs[path .. ".a"] = legacy .. "E " .. legacySum .. "\n"
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.result.protocol, 0)
-equal(loaded.result.sportPhysicalId, 0)
-equal(loaded.result.sportAppId, 81)
-equal(loaded.result.menuAction, 1)
-equal(loaded.result.pages[1][2][1][6], 1)
-
-legacy = "MSNG 5 12 1 100 1 1 27 255\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n"
-legacySum = 0
-for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
-fs[path .. ".b"] = legacy .. "E " .. legacySum .. "\n"
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.result.autoRetry, 1)
+equal(loaded.result.autoRetry, 0)
+equal(loaded.result.interpacketpause, 10)
 equal(loaded.result.protocol, 1)
 equal(loaded.result.sportPhysicalId, 27)
 equal(loaded.result.sportAppId, 255)
+equal(loaded.result.menuAction, 1)
+equal(loaded.result.pages[1][1], 12)
+equal(loaded.result.pages[1][3], "Deck")
+equal(loaded.result.pages[1][2][1][1], "Legacy")
+equal(loaded.result.pages[1][2][1][6], 1)
+equal(loaded.generation, 13)
+saved = finish(storage.save(path, loaded.result, loaded.slot, loaded.generation))
+assert(not saved.error, saved.error)
+assert(string.find(fs[path .. ".b"], "MSNG 7 14 1 100 1 1 27 255 0 10\n", 1, true) == 1)
+loaded = finish(storage.load(path))
+assert(not loaded.error, loaded.error)
+equal(loaded.result.autoRetry, 0)
+equal(loaded.result.interpacketpause, 10)
+equal(loaded.result.protocol, 1)
+equal(loaded.generation, 14)
+
+for _, setting in ipairs({"", " 0", " 101", " -1", " 1.5"}) do
+    reset()
+    local malformed = "MSNG 7 1 1 100 0 0 0 81 1" .. setting .. "\nP 0 0 4465636b\n"
+    local sum = 0
+    for i = 1, #malformed do sum = (sum * 33 + string.byte(malformed, i)) % 65521 end
+    fs[storage.path() .. ".a"] = malformed .. "E " .. sum .. "\n"
+    loaded = finish(storage.load(storage.path()))
+    assert(loaded.error and not loaded.result)
+end
 
 for _, setting in ipairs({"", " 2"}) do
     reset()
@@ -926,7 +1089,7 @@ end
 
 for _, fields in ipairs({{4, "0"}, {1, "2"}, {1, ""}}) do
     reset()
-    local malformed = "MSNG 4 1 1 100 " .. fields[1] .. "\nP 0 1 4465636b\nS -1 1 0 " ..
+    local malformed = "MSNG 6 1 1 100 " .. fields[1] .. " 0 0 81 1\nP 0 1 4465636b\nS -1 1 0 " ..
         fields[2] .. " 4c69636874\n"
     local sum = 0
     for i = 1, #malformed do sum = (sum * 33 + string.byte(malformed, i)) % 65521 end
@@ -1067,7 +1230,7 @@ equal(editor.displayValue(), "CRSF")
 editor.run(EVT_VIRTUAL_NEXT)
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.protocol, 1)
-equal(editor.count(), 11)
+equal(editor.count(), 12)
 for _, setting in ipairs({{8, "sportPhysicalId", 1}, {9, "sportAppId", 82}}) do
     editor.row = setting[1]
     editor.run(EVT_VIRTUAL_ENTER)
@@ -1083,15 +1246,27 @@ editor.run(EVT_VIRTUAL_ENTER)
 editor.run(EVT_VIRTUAL_PREV)
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.protocol, 0)
-equal(editor.count(), 9)
-editor.run(EVT_VIRTUAL_NEXT)
-editor.run(EVT_VIRTUAL_NEXT)
+equal(editor.count(), 10)
+editor.row = editor.count()
 equal(editor.run(EVT_VIRTUAL_ENTER), "close")
 editor.run(EVT_VIRTUAL_NEXT)
 equal(editor.row, 1)
 
 for protocol = 0, 1 do
     app.config.protocol = protocol
+    app.config.interpacketpause = 10
+    editor.row = editor.count() - 2
+    local pauseLabel, pauseValue = editor.item(editor.row)
+    equal(pauseLabel, "Paketpause ms")
+    equal(pauseValue, 100)
+    editor.run(EVT_VIRTUAL_ENTER)
+    editor.run(EVT_VIRTUAL_NEXT)
+    editor.run(EVT_VIRTUAL_EXIT)
+    equal(app.config.interpacketpause, 10)
+    editor.run(EVT_VIRTUAL_ENTER)
+    editor.run(EVT_VIRTUAL_NEXT)
+    editor.run(EVT_VIRTUAL_ENTER)
+    equal(app.config.interpacketpause, 11)
     editor.row = editor.count() - 1
     local label, value = editor.item(editor.row)
     equal(label, "Auto-Retry")
@@ -1158,6 +1333,69 @@ for protocol = 0, 1 do
     end
 end
 
+-- Foreground calls neither advance storage nor poll inputs or transmit, even at the same time as background.
+for protocol = 0, 1 do
+    reset()
+    local foreground = assert(loadfile(root .. "app.lua"))(true)
+    foreground.init()
+    for _ = 1, 300 do run(foreground) end
+    assert(foreground.busy)
+    equal(#frames + #sportFrames, 0)
+    for _ = 1, 300 do background(foreground) end
+    assert(not foreground.busy)
+    run(foreground)
+    foreground.config.protocol = protocol
+    assert(core.addPage(foreground.config))
+    local controls = foreground.config.pages[1][2]
+    controls[1][5] = 101
+    foreground.changed()
+    switchValues[101] = true
+    local polls, ticks = 0, 0
+    local poll, tick = foreground.core.poll, foreground.core.tick
+    foreground.core.poll = function(...)
+        polls = polls + 1
+        return poll(...)
+    end
+    foreground.core.tick = function(...)
+        ticks = ticks + 1
+        return tick(...)
+    end
+    local attempts = #frames + #sportFrames
+    foreground.run(EVT_VIRTUAL_NEXT)
+    foreground.run(EVT_VIRTUAL_ENTER)
+    equal(controls[2][4], 1)
+    equal(controls[1][4], 0)
+    equal(polls, 0)
+    equal(ticks, 0)
+    equal(#frames + #sportFrames, attempts)
+    now = now + foreground.config.interpacketpause
+    foreground.background()
+    equal(controls[1][4], 1)
+    equal(polls, 1)
+    equal(ticks, 1)
+    equal(#frames + #sportFrames, attempts + 1)
+    foreground.run(0)
+    equal(polls, 1)
+    equal(ticks, 1)
+    if protocol == 1 then equal(sportFrames[#sportFrames][4], 5)
+    else packet(0, 0xea, 0xa1, 0x09, 2, 0, 0, 5, 1, 0, 0) end
+
+    foreground.save("close")
+    attempts = #frames + #sportFrames
+    local openHandles = handles
+    for _ = 1, 300 do run(foreground) end
+    assert(foreground.busy)
+    equal(handles, openHandles)
+    equal(#frames + #sportFrames, attempts)
+    for _ = 1, 300 do background(foreground) end
+    assert(not foreground.busy and not foreground.dirty)
+    equal(handles, 0)
+    run(foreground, EVT_VIRTUAL_NEXT_PAGE)
+    equal(foreground.page, 1)
+    run(foreground, EVT_VIRTUAL_NEXT_PAGE)
+    equal(foreground.page, 2)
+end
+
 -- Tool lifecycle on small/wide/tall LCDs, lazy editor, persistence and failure dialogs.
 for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     reset()
@@ -1176,7 +1414,7 @@ for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     equal(rightAligned["1000"], LCD_W - 1)
     for _ = 1, 5 do run(t, EVT_VIRTUAL_NEXT) end
     see("Softwareversion")
-    equal(rightAligned["9"], LCD_W - 1)
+    equal(rightAligned["10"], LCD_W - 1)
     run(t, EVT_VIRTUAL_ENTER)
     see("Softwareversion")
     for _ = 1, 5 do run(t, EVT_VIRTUAL_PREV) end
@@ -1214,7 +1452,8 @@ end
 reset()
 local input = assert(loadfile(root .. "app.lua"))(true)
 input.init()
-for _ = 1, 300 do run(input) end
+for _ = 1, 300 do background(input) end
+run(input)
 assert(core.addPage(input.config))
 input.changed()
 for _, event in ipairs({EVT_MENU_FIRST, EVT_MENU_LONG, EVT_MENU_REPT, EVT_VIRTUAL_MENU}) do run(input, event) end
@@ -1250,7 +1489,8 @@ for _, menuBreak in ipairs({0x22, 0x29, 0x2a, 0x2b}) do
     local first, long, repeated = menuBreak + 0x40, menuBreak + 0x60, menuBreak + 0x20
     input = assert(loadfile(root .. "app.lua"))(true)
     input.init()
-    for _ = 1, 300 do run(input) end
+    for _ = 1, 300 do background(input) end
+    run(input)
     input.config.menuAction = 1
     local controls = input.config.pages[1][2]
     controls[2][6] = 1
@@ -1271,6 +1511,7 @@ for _, menuBreak in ipairs({0x22, 0x29, 0x2a, 0x2b}) do
     run(input, EVT_VIRTUAL_EXIT)
     run(input, first)
     equal(controls[2][4], 1)
+    background(input)
     packet(0, 0xea, 0xa1, 0x07, 0, 0, 4)
     run(input, long)
     for _ = 1, 8 do
@@ -1289,6 +1530,7 @@ for _, menuBreak in ipairs({0x22, 0x29, 0x2a, 0x2b}) do
     end
     run(input, menuBreak)
     equal(controls[2][4], 0)
+    background(input)
     packet(0, 0xea, 0xa1, 0x07, 0, 0, 0)
     run(input, first)
     run(input, EVT_VIRTUAL_PREV)
@@ -1300,13 +1542,16 @@ for _, menuBreak in ipairs({0x22, 0x29, 0x2a, 0x2b}) do
     run(input, first)
     blocked = true
     run(input, menuBreak)
+    background(input)
     equal(controls[2][4], 0)
     assert(input.sender.pending)
     blocked = false
     run(input)
+    now = now + 10
+    background(input)
     packet(0, 0xea, 0xa1, 0x07, 0, 0, 1)
     run(input, first)
-    now = now + 98
+    now = now + 80
     background(input)
     equal(controls[2][4], 1)
     background(input)
@@ -1327,9 +1572,11 @@ for _, menuBreak in ipairs({0x22, 0x29, 0x2a, 0x2b}) do
     equal(controls[2][4], 1)
     input.save("close")
     equal(controls[2][4], 0)
-    for _ = 1, 300 do run(input) end
+    for _ = 1, 300 do background(input) end
+    run(input)
     controls[1][5] = 1
     switchValues[1] = true
+    background(input)
     run(input, first)
     run(input, menuBreak)
     equal(controls[1][4], 1)
@@ -1349,7 +1596,8 @@ for _, size in ipairs({{128, 64}, {212, 64}}) do
     LCD_W, LCD_H = size[1], size[2]
     local titled = assert(loadfile(root .. "app.lua"))(true)
     titled.init()
-    for _ = 1, 300 do run(titled) end
+    for _ = 1, 300 do background(titled) end
+    run(titled)
     titled.config.pages[1][3] = "ABCDEFGHIJKLMNOPQRST"
     assert(core.addPage(titled.config))
     titled.config.pages[2][3] = "Deck"
@@ -1357,7 +1605,8 @@ for _, size in ipairs({{128, 64}, {212, 64}}) do
     run(titled)
     see(LCD_W == 128 and "ABCDEFGHIJKLMNOPQRS 1/2 *" or "ABCDEFGHIJKLMNOPQRST 1/2 *")
     titled.save("close")
-    for _ = 1, 300 do run(titled) end
+    for _ = 1, 300 do background(titled) end
+    run(titled)
     see("ABCDEFGHIJKLMNOPQRST 1/2")
     local reopened = tool(true)
     see("ABCDEFGHIJKLMNOPQRST 1/2")
@@ -1417,7 +1666,7 @@ equal(frames[1][8], 1) -- no initial off pulse for an already active physical sw
 packet(0, 0xea, 0xa1, 0x09, 4, 0, 0, 1, 1, 0, 0, 2, 0, 0, 3, 64, 0)
 switchValues[1], switchValues[101], switchValues[-1] = false, false, true
 background(telemetry)
-packet(0, 0xea, 0xa1, 0x09, 4, 0, 0, 0, 1, 0, 1, 2, 0, 0, 3, 0, 0)
+packet(0, 0xea, 0xa1, 0x09, 3, 0, 0, 0, 1, 0, 1, 3, 0, 0)
 run(telemetry)
 see("Funktionen 1/4")
 run(telemetry, EVT_VIRTUAL_ENTER)
@@ -1428,7 +1677,7 @@ run(telemetry, EVT_VIRTUAL_EXIT)
 run(telemetry, EVT_VIRTUAL_NEXT)
 run(telemetry, EVT_VIRTUAL_ENTER) -- manual output 2 remains on when hidden
 for _ = 1, 150 do background(telemetry) end
-packet(0, 0xea, 0xa1, 0x09, 4, 0, 0, 4, 1, 0, 1, 2, 0, 0, 3, 0, 0)
+for address, value in ipairs({4, 1, 0, 0}) do equal(crsfValue(address - 1), value) end
 local uiLoads = loads["ui.lua"]
 run(telemetry)
 equal(loads["ui.lua"], uiLoads + 1)

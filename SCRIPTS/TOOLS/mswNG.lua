@@ -10,4 +10,10 @@ local function init()
     app.init()
 end
 
-return {init = init, run = function(event) return app.run(event) end}
+local function run(event)
+    local result = app.run(event)
+    if event ~= nil and result ~= 2 then app.service() end
+    return result
+end
+
+return {init = init, run = run}

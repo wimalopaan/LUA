@@ -2,11 +2,11 @@
 -- Copyright (C) 2026 Wilhelm Meier
 
 local telemetry = ...
-local app = {version = 9, page = 1, telemetry = telemetry, dirty = false}
+local app = {version = 10, page = 1, telemetry = telemetry, dirty = false}
 local directory = "/SCRIPTS/LIB/mswNG/"
 local ui, storage, job, path, afterSave
 local slot, generation, quitting = 0, 0, false
-local lastForeground
+local lastForeground, resetEvent
 
 function app.load(name, ...)
     local chunk, err = loadScript(directory .. name .. ".lua", "btd")
@@ -16,7 +16,7 @@ end
 
 function app.changed()
     app.release()
-    app.dirty, app.inputDirty = true, true
+    app.dirty = true
     app.core.rebuild(app.sender, app.config)
 end
 
@@ -54,12 +54,10 @@ end
 local function poll()
     if not app.sender then return end
     app.core.poll(app.sender, app.config)
-    app.inputDirty = false
 end
 
 local function update()
     if not app.sender then return end
-    if app.inputDirty then poll() end
     app.core.tick(app.sender, app.config, getTime())
 end
 
@@ -81,13 +79,17 @@ end
 function app.run(event)
     if event == nil then return telemetry and 0 or 2 end
     lastForeground = getTime()
-    if progress() then event = 0 end
+    if resetEvent then event, resetEvent = 0, nil end
     if quitting then return 2 end
-    poll()
     ui = ui or app.load("ui", app)
-    local result = ui.run(event)
+    return ui.run(event)
+end
+
+function app.service()
+    if progress() then resetEvent = true end
+    if quitting then return end
+    poll()
     update()
-    return result
 end
 
 function app.background()
@@ -97,9 +99,7 @@ function app.background()
         app.release()
         ui = nil
     end
-    progress()
-    poll()
-    update()
+    app.service()
 end
 
 return app

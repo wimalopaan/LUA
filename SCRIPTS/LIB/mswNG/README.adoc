@@ -5,7 +5,7 @@
 [cols="1,1,2",options="header"]
 |===
 |Projekt |Version |Download
-|mswNG |9 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
+|mswNG |10 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v10/mswNG_10.zip[mswNG_10.zip]
 |===
 
 Kontakt: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -52,7 +52,7 @@ automatisch mit der Auswahl gescrollt.
 
 == Einstellungen
 
-Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `9`.
+Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `10`.
 Er ist nicht editierbar und unabhaengig von der Version des Speicherformats.
 
 Die globale Einstellung `Menutaste` bestimmt die Aktion auf der Funktionsseite:
@@ -133,16 +133,22 @@ Diese IDs bleiben auch bei CRSF gespeichert, sind dort aber ohne Wirkung.
 
 Die CRSF-Zieladresse ist fest auf Broadcast `0x00` eingestellt.
 Die Schalteradressen (0 bis 255) bleiben unabhaengig davon konfigurierbar.
-Das Wiederholintervall ist von 50 bis 10000 ms einstellbar (Standard: 1000 ms).
+Das Wiederholintervall gilt je Adresse und ist von 50 bis 10000 ms einstellbar
+(Standard: 1000 ms).
+`Paketpause ms` bestimmt den Mindestabstand zwischen allen Push-Aufrufen:
+10 bis 1000 ms in 10-ms-Schritten, standardmaessig 100 ms.
+Die Pause gilt gemeinsam fuer S.Port und CRSF, auch bei Protokollwechseln,
+Abschaltungen und abgelehnten oder nicht verfuegbaren Uebergaben.
 Schalterbetaetigungen werden unabhaengig vom Intervall sofort zur Uebertragung
-vorgemerkt. API-/Sendefehler werden angezeigt.
+vorgemerkt und vor regulaeren Wiederholungen gesendet, sobald die Paketpause abgelaufen ist.
+Mehrere Aenderungen waehrend der Wartezeit werden zum neuesten Zustand zusammengefasst.
+API-/Sendefehler werden angezeigt.
 `Auto-Retry` gilt modellbezogen fuer beide Protokolle:
 
-* `Ein` (Standard): Abgelehnte Aufrufe werden fruehestens nach 100 ms erneut versucht.
-  Diese Pause gilt je Protokoll gemeinsam fuer alle Adressen und ausstehenden
-  Abschaltungen, auch zwischen Vorder- und Hintergrundaufrufen.
-* `Aus`: Keine zusaetzlichen Wiederholversuche. Neue Schaltzustaende werden sofort
-  versucht; unveraenderte Daten erst wieder nach dem eingestellten Intervall.
+* `Ein` (Standard): Abgelehnte Aufrufe bleiben sendefaellig und werden fruehestens
+  nach der Paketpause erneut versucht.
+* `Aus`: Keine zusaetzlichen Wiederholversuche. Neue Schaltzustaende werden nach
+  der Paketpause versucht; unveraenderte Daten erst wieder nach dem eingestellten Intervall.
   Abgelehnte Abschaltungen bleiben vorgemerkt und werden im normalen Intervall
   wiederholt; Abschaltungen des aktuellen Protokolls behalten ihren Vorrang.
 
@@ -164,13 +170,13 @@ sportTelemetryPush(physicalId, 0x31, appId * 256 + address, state)
 ----
 
 Das untere Byte der Data-ID ist die Schalteradresse, das obere die `App-ID`.
-Pro Aufruf werden hoechstens acht Adressen geprueft und ein Telegramm gesendet.
-Ein umlaufender Zeiger verarbeitet alle Adressen fair, auch nach abgelehnten
-Sendeversuchen oder Aenderungen anderer Schalter. Nur der Rueckgabewert `true`
+Pro Hintergrundaufruf wird hoechstens ein Telegramm gesendet.
+Geaenderte Adressen haben Vorrang vor Wiederholungen; innerhalb dieser Gruppen
+verarbeitet ein umlaufender Zeiger alle Adressen fair. Nur der Rueckgabewert `true`
 gilt als Annahme. Abgelehnte Adressen bleiben mit ihrem aktuellen Zustand
 ausstehend; der Fehler bleibt auch nach erfolgreichen Sendungen anderer Adressen sichtbar.
-Bei eingeschaltetem Auto-Retry bleiben neue Schaltzustaende waehrend der
-100-ms-Wiederholpause vorgemerkt.
+Neue Schaltzustaende bleiben waehrend der Paketpause vorgemerkt,
+unabhaengig von der Auto-Retry-Einstellung.
 Das konfigurierte Intervall gilt je Adresse.
 Das angesprochene Geraet darf nicht bereits als Telemetriesensor in EdgeTX
 registriert sein, da dies die Ausgabe blockieren kann. Eine Ablehnung meldet
@@ -195,14 +201,10 @@ Die Dateien `model-<hexkodierter Modellname>.a` und `.b` liegen in `SCRIPTS/LIB/
 Ein umbenanntes Modell erhaelt eine eigene Konfiguration; gleichnamige Modelle
 teilen sich die Dateien.
 Es gibt keine automatische Uebernahme der alten Telemetrie-/Widget-Konfiguration.
-Bestehende mswNG-Konfigurationen in den Dateiformaten 1 bis 5 werden weiterhin gelesen;
-die fruehere CRSF-Zieladresse wird ignoriert. Sie erhalten die Menutastenaktion `Aus`
-und fuer alle Schaltflaechen den Typ `Schalter`, soweit diese Angaben noch fehlen.
-Formate 1 bis 4 verwenden zunaechst CRSF und die Standard-WM-IDs;
-Format 5 behaelt seine Protokollauswahl und WM-IDs. Alle alten Formate erhalten
-`Auto-Retry: Ein`.
-Beim Speichern wird Format 6 mit zusaetzlicher Auto-Retry-Einstellung
-ohne CRSF-Zieladresse verwendet. Aeltere Skriptversionen koennen Format 6 nicht lesen.
+Gelesen werden die Speicherformate 6 und 7; Formate 1 bis 5 werden nicht mehr unterstuetzt.
+Format 6 behaelt seine Einstellungen und erhaelt eine Paketpause von 100 ms.
+Beim Speichern wird Format 7 mit zusaetzlicher Paketpause
+ohne CRSF-Zieladresse verwendet. Aeltere Skriptversionen koennen Format 7 nicht lesen.
 
 Gespeichert wird abwechselnd in zwei Dateien mit Generation und Pruefsumme.
 Die zuletzt gueltige Datei bleibt beim Schreiben unangetastet;
@@ -219,8 +221,10 @@ entfallene Adressen bleiben bis zur erfolgreichen FIFO-Uebergabe ihres Nullzusta
 vorgemerkt. WM erzeugt Abschaltungen nur fuer zuvor erfolgreich eingeschaltete Adressen.
 
 Die Telemetrievariante fragt Schalter ab und sendet auch bei geschlossener Anzeige
-ueber ihren `background()`-Aufruf. Die Vordergrundanzeige verwendet denselben
-Laufzeitkern; das Verlassen der Anzeige setzt manuelle Schaltzustaende nicht zurueck.
+ueber ihren `background()`-Aufruf. `run()` uebernimmt nur Bedienung und Darstellung;
+Speicheroperationen, Schalterabfrage und Uebertragung laufen ausschliesslich im Hintergrund.
+Die Tools-Variante fuehrt denselben Arbeitsschritt aus ihrem `run()`-Wrapper aus.
+Das Verlassen der Anzeige setzt manuelle Schaltzustaende nicht zurueck.
 Ausgenommen sind gehaltene manuelle Taster: Loslassen, Navigation, EXIT und Speichern
 setzen sie auf Aus. Falls beim Wechsel zu einer anderen Senderanzeige das
 Loslassereignis fehlt, setzt der Hintergrundaufruf sie nach mindestens einer Sekunde

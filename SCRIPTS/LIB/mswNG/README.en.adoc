@@ -5,7 +5,7 @@ link:README.adoc[Deutsch] | *English*
 [cols="1,1,2",options="header"]
 |===
 |Project |Version |Download
-|mswNG |9 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
+|mswNG |10 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v10/mswNG_10.zip[mswNG_10.zip]
 |===
 
 Contact: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -54,7 +54,7 @@ with the selection.
 
 == Settings
 
-`Softwareversion` displays the software version, currently `9`.
+`Softwareversion` displays the software version, currently `10`.
 It is read-only and independent of the storage format version.
 
 The global `Menutaste` setting determines the menu key's action on the operating page:
@@ -133,15 +133,20 @@ These IDs are retained in CRSF mode but have no effect there.
 
 The CRSF destination is fixed to broadcast `0x00`.
 Switch addresses (0 through 255) remain independently configurable.
-The repeat interval ranges from 50 to 10000 ms (default: 1000 ms).
-Switch changes are immediately scheduled for transmission regardless of the interval.
+The repeat interval applies per address and ranges from 50 to 10000 ms (default: 1000 ms).
+`Paketpause ms` sets the minimum spacing between all push calls:
+10 to 1000 ms in 10 ms steps, defaulting to 100 ms.
+The pause is shared by S.Port and CRSF, including protocol changes, shutdowns,
+rejected calls and calls reporting unavailable RF.
+Switch changes are immediately scheduled regardless of the interval and take
+priority over periodic repeats once the packet pause has elapsed.
+Multiple changes during the wait are coalesced into the latest state.
 API/transmission errors are displayed.
 `Auto-Retry` is stored per model and applies to both protocols:
 
-* `Ein` (default): Rejected calls are retried no sooner than 100 ms later.
-  This delay is shared per protocol by all addresses and pending shutdowns,
-  including foreground and background calls.
-* `Aus`: No additional retries. New switch states are attempted immediately;
+* `Ein` (default): Rejected calls remain due and are retried no sooner
+  than after the packet pause.
+* `Aus`: No additional retries. New switch states are attempted after the packet pause;
   unchanged data is attempted again only after the configured interval.
   Rejected shutdowns remain pending and are retried at the normal interval;
   shutdowns for the current protocol retain priority.
@@ -164,13 +169,13 @@ sportTelemetryPush(physicalId, 0x31, appId * 256 + address, state)
 ----
 
 The low byte of the data ID is the switch address; the high byte is `App-ID`.
-At most eight addresses are checked and one telegram is sent per call.
-A rotating cursor processes all addresses fairly, including after rejected
-transmissions or changes to other switches. Only return value `true` counts
+At most one telegram is sent per background call.
+Changed addresses take priority over repeats; a rotating cursor processes addresses
+fairly within each category. Only return value `true` counts
 as acceptance. Rejected addresses remain pending with their current state;
 the error remains visible even after successful transmissions to other addresses.
-With Auto-Retry enabled, new switch states remain pending during the
-100 ms retry delay.
+New switch states remain pending during the packet pause,
+regardless of the Auto-Retry setting.
 The configured interval applies per address.
 The target device must not already be registered as a telemetry sensor in EdgeTX,
 as this can block output. Rejections therefore report RF configuration,
@@ -193,14 +198,10 @@ to the current session; an asterisk marks unsaved changes.
 Files `model-<hex-encoded model name>.a` and `.b` are stored in `SCRIPTS/LIB/mswNG`.
 Renaming a model creates a separate configuration; models with identical names share files.
 Old telemetry/widget configurations are not imported automatically.
-Existing mswNG configurations in formats 1 through 5 remain readable;
-the former CRSF destination is ignored. They receive menu-key action `Aus`
-and control type `Schalter` where these fields are missing.
-Formats 1 through 4 initially use CRSF and the default WM IDs;
-format 5 retains its protocol selection and WM IDs. All old formats receive
-`Auto-Retry: Ein`.
-Saving uses format 6, adding the Auto-Retry setting and no CRSF destination.
-Older script versions cannot read format 6.
+Storage formats 6 and 7 are readable; formats 1 through 5 are no longer supported.
+Format 6 retains its settings and receives a packet pause of 100 ms.
+Saving uses format 7, adding the packet pause and no CRSF destination.
+Older script versions cannot read format 7.
 
 Storage alternates between two files with a generation number and checksum.
 The last valid file remains untouched while writing;
@@ -217,8 +218,10 @@ removed addresses remain scheduled until their zero state is successfully handed
 to the FIFO. WM only creates off-requests for addresses previously switched on successfully.
 
 Telemetry mode evaluates switches and transmits through `background()`
-even when the display is closed. The foreground display uses the same runtime core;
-leaving the display does not reset manual switch states.
+even when the display is closed. `run()` handles only interaction and rendering;
+storage operations, switch polling and transmission run exclusively in the background.
+Tool mode invokes the same service step from its `run()` wrapper.
+Leaving the display does not reset manual switch states.
 Held manual momentary controls are an exception: release, navigation, EXIT
 and saving set them off. If the release event is missing when changing to another
 radio screen, the background call resets them after at least one second without
