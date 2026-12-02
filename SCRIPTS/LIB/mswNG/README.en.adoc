@@ -5,7 +5,7 @@ link:README.adoc[Deutsch] | *English*
 [cols="1,1,2",options="header"]
 |===
 |Project |Version |Download
-|mswNG |10 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v10/mswNG_10.zip[mswNG_10.zip]
+|mswNG |11 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v11/mswNG_11.zip[mswNG_11.zip]
 |===
 
 Contact: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -26,16 +26,17 @@ The existing telemetry script and widgets remain unchanged.
 
 == Operation
 
-.Operating page with eight switches and a page indicator
+.Operating page with eight switches and a page indicator (previous display style)
 image::images/mswng01.png[Operating page with outputs switched on and off]
 
 The radio UI uses German labels; the descriptions below retain those labels.
 
 * Rotary encoder or navigation keys: select a switch or menu entry.
 * ENTER: toggle the selected latching switch off or on.
-  `+` means on, `-` means off; highlighting indicates the selection.
-  A `T` before the name indicates a momentary control operated using the menu key.
-  An additional `>` indicates an output controlled by EdgeTX:
+  Active outputs are displayed inverted, inactive outputs normally;
+  a blinking border indicates the selection.
+  `>` before the name indicates a manual momentary control.
+  `^` indicates an output controlled by EdgeTX, including momentary controls:
   ENTER does not change its state.
 * PAGE / long PAGE: next / previous page.
   Alternatively, use `Seite >` at the end of the switch grid.
@@ -54,7 +55,7 @@ with the selection.
 
 == Settings
 
-`Softwareversion` displays the software version, currently `10`.
+`Softwareversion` displays the software version, currently `11`.
 It is read-only and independent of the storage format version.
 
 The global `Menutaste` setting determines the menu key's action on the operating page:

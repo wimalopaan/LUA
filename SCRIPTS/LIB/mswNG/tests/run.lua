@@ -1399,6 +1399,90 @@ for protocol = 0, 1 do
     equal(foreground.page, 2)
 end
 
+-- Output state and selection are independent; markers and alignment match each control type.
+for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
+    reset()
+    LCD_W, LCD_H = size[1], size[2]
+    local display = {core = core, config = core.defaults(), sender = core.sender(), page = 1}
+    local controls = display.config.pages[1][2]
+    controls[1] = {"Licht", -1, 1, 0, 0, 0}
+    controls[2] = {"Taster", -1, 2, 1, 0, 1}
+    controls[3] = {"Extern", -1, 3, 0, 1, 0}
+    controls[4] = {"ExternT", -1, 4, 1, 1, 1}
+    for i = 8, 5, -1 do controls[i] = nil end
+    display.release = function() end
+    core.rebuild(display.sender, display.config)
+    local ui = assert(loadfile(root .. "ui.lua"))(display)
+    local texts, borders, fills
+    local clear, text, border, fill = lcd.clear, lcd.drawText, lcd.drawRectangle, lcd.drawFilledRectangle
+    lcd.clear = function() clear(); texts, borders, fills = {}, {}, {} end
+    lcd.drawText = function(x, y, value, flags)
+        text(x, y, value, flags)
+        texts[value] = {x = x, y = y, flags = flags}
+    end
+    lcd.drawRectangle = function(x, y, w, h)
+        border(x, y, w, h)
+        borders[x .. ":" .. y] = true
+    end
+    lcd.drawFilledRectangle = function(x, y, w, h)
+        fill(x, y, w, h)
+        fills[x .. ":" .. y] = true
+    end
+
+    local columns = math.max(1, math.floor(LCD_W / 64))
+    local width = math.floor(LCD_W / columns)
+    local rows = math.min(math.ceil(#controls / columns), math.floor((LCD_H - 19) / 11))
+    local height = math.floor((LCD_H - 19) / rows)
+    local function cell(index, selected)
+        local offset = math.max(0, math.floor((selected - 1) / columns) - rows + 1) * columns
+        local position = index - offset - 1
+        return (position % columns) * width, 10 + math.floor(position / columns) * height
+    end
+    local function key(index, selected, inset)
+        local x, y = cell(index, selected)
+        return (x + (inset or 0)) .. ":" .. (y + (inset or 0))
+    end
+    now = 0
+    ui.run(0)
+    equal(texts["Licht"].x, 5)
+    equal(texts[">Taster"].x, width + 5)
+    local x3 = cell(3, 1)
+    local x4 = cell(4, 1)
+    equal(texts["^Extern"].x, x3 + 5)
+    equal(texts["^ExternT"].x, x4 + 5)
+    equal(texts["Licht"].flags, SMLSIZE)
+    equal(texts[">Taster"].flags, SMLSIZE + INVERS)
+    equal(texts["^Extern"].flags, SMLSIZE)
+    equal(texts["^ExternT"].flags, SMLSIZE + INVERS)
+    assert(not texts[">^ExternT"] and not texts["TExternT"])
+    assert(borders[key(1, 1)] and borders[key(2, 1)])
+    assert(not fills[key(1, 1, 1)] and fills[key(2, 1, 1)])
+    assert(fills[key(4, 1, 1)])
+
+    now = 50
+    ui.run(0)
+    assert(not borders[key(1, 1)] and borders[key(2, 1)])
+    equal(texts["Licht"].flags, SMLSIZE)
+    ui.run(EVT_VIRTUAL_ENTER)
+    assert(controls[1][4] == 1 and fills[key(1, 1, 1)] and not borders[key(1, 1)])
+    equal(texts["Licht"].flags, SMLSIZE + INVERS)
+    now = 100
+    ui.run(0)
+    assert(borders[key(1, 1)] and fills[key(1, 1, 1)])
+    equal(texts["Licht"].flags, SMLSIZE + INVERS)
+
+    for _ = 1, #controls do ui.run(EVT_VIRTUAL_NEXT) end
+    assert(texts["Seite >"] and borders[key(5, 5)])
+    now = 150
+    ui.run(0)
+    assert(texts["Seite >"] and not borders[key(5, 5)])
+    ui.run(EVT_VIRTUAL_NEXT)
+    assert(texts["Setup"] and not borders[key(6, 6)])
+    now = 200
+    ui.run(0)
+    assert(borders[key(6, 6)])
+end
+
 -- Tool lifecycle on small/wide/tall LCDs, lazy editor, persistence and failure dialogs.
 for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     reset()
@@ -1417,7 +1501,7 @@ for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     equal(rightAligned["1000"], LCD_W - 1)
     for _ = 1, 5 do run(t, EVT_VIRTUAL_NEXT) end
     see("Softwareversion")
-    equal(rightAligned["10"], LCD_W - 1)
+    equal(rightAligned["11"], LCD_W - 1)
     run(t, EVT_VIRTUAL_ENTER)
     see("Softwareversion")
     for _ = 1, 5 do run(t, EVT_VIRTUAL_PREV) end

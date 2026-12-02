@@ -38,25 +38,27 @@ local function drawControls()
     local suffix = " " .. app.page .. "/" .. #app.config.pages .. (app.dirty and " *" or "")
     header(fit(page[3], LCD_W - 2 - #suffix * 5) .. suffix)
     local offset = math.max(0, math.floor((selected - 1) / columns) - rows + 1) * columns
+    local cursorVisible = math.floor(getTime() / 50) % 2 == 0
     for index = offset + 1, math.min(#controls + 2, offset + rows * columns) do
         local position = index - offset - 1
         local x, y = (position % columns) * cellWidth, 10 + math.floor(position / columns) * cellHeight
         local flags = SMLSIZE
-        if index == selected then
-            lcd.drawFilledRectangle(x, y, cellWidth - 1, cellHeight - 1)
+        local control = controls[index]
+        if control and control[4] == 1 then
+            lcd.drawFilledRectangle(x + 1, y + 1, cellWidth - 3, cellHeight - 3)
             flags = flags + INVERS
-        else
+        end
+        if index ~= selected or cursorVisible then
             lcd.drawRectangle(x, y, cellWidth - 1, cellHeight - 1)
         end
-        local control = controls[index]
         local text
         if control then
-            text = (control[4] == 1 and "+" or "-") .. (control[6] == 1 and "T" or "") ..
-                ((control[5] or 0) ~= 0 and ">" or "") .. control[1]
+            local prefix = (control[5] or 0) ~= 0 and "^" or (control[6] == 1 and ">" or "")
+            text = prefix .. control[1]
         else text = index == #controls + 1 and "Seite >" or "Setup" end
-        lcd.drawText(x + 2, y + math.floor((cellHeight - 8) / 2), fit(text, cellWidth - 5), flags)
+        lcd.drawText(x + 5, y + math.floor((cellHeight - 8) / 2), fit(text, cellWidth - 7), flags)
     end
-    footer(status() or (app.config.menuAction == 1 and "ENTER +/- MENU Taster" or "ENTER +/-  PAGE >"))
+    footer(status() or (app.config.menuAction == 1 and "ENTER Schalten MENU Taster" or "ENTER Schalten PAGE >"))
 end
 
 local function drawEditor()

@@ -5,7 +5,7 @@
 [cols="1,1,2",options="header"]
 |===
 |Projekt |Version |Download
-|mswNG |10 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v10/mswNG_10.zip[mswNG_10.zip]
+|mswNG |11 |https://github.com/wimalopaan/LUA/releases/download/mswNG-v11/mswNG_11.zip[mswNG_11.zip]
 |===
 
 Kontakt: Wilhelm Meier - mailto:wilhelm.wm.meier@googlemail.com[wilhelm.wm.meier@googlemail.com]
@@ -26,15 +26,16 @@ Das bisherige Telemetrie-Skript und die Widgets bleiben unveraendert.
 
 == Bedienung
 
-.Funktionsseite mit acht Schaltern und Seitenanzeige
+.Funktionsseite mit acht Schaltern und Seitenanzeige (bisherige Darstellung)
 image::images/mswng01.png[Funktionsseite mit ein- und ausgeschalteten Ausgaengen]
 
 * Drehgeber bzw. Navigationstasten: Schalter oder Menueeintrag auswaehlen.
 * ENTER: ausgewaehlten rastenden Schalter zwischen Aus und Ein umschalten.
-  `+` bedeutet Ein, `-` bedeutet Aus; die Hervorhebung zeigt die Auswahl.
-  Ein `T` vor dem Namen kennzeichnet einen Taster, der mit der Menutaste bedient wird.
-  Ein zusaetzliches `>` vor dem Namen kennzeichnet einen von EdgeTX gesteuerten
-  Ausgang: ENTER veraendert dessen Zustand nicht.
+  Eingeschaltete Ausgaenge erscheinen invers, ausgeschaltete normal;
+  ein blinkender Rahmen kennzeichnet die Auswahl.
+  `>` vor dem Namen kennzeichnet einen manuellen Taster.
+  `^` kennzeichnet einen von EdgeTX gesteuerten Ausgang, auch bei Tastern:
+  ENTER veraendert dessen Zustand nicht.
 * PAGE / PAGE lang: naechste / vorherige Seite.
   Alternativ den Eintrag `Seite >` am Ende des Schalterrasters verwenden.
 * `Setup` am Ende des Rasters: Einstellungen oeffnen.
@@ -52,7 +53,7 @@ automatisch mit der Auswahl gescrollt.
 
 == Einstellungen
 
-Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `10`.
+Der Eintrag `Softwareversion` zeigt die Softwareversion an, aktuell `11`.
 Er ist nicht editierbar und unabhaengig von der Version des Speicherformats.
 
 Die globale Einstellung `Menutaste` bestimmt die Aktion auf der Funktionsseite:
