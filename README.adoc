@@ -22,9 +22,9 @@ link:README.de.adoc[Deutsch] | *English*
 |Project |Version |Radios / application |Download
 
 |mswNG
-|9
+|11
 |Monochrome radios: telemetry script and standalone tool
-|https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v11/mswNG_11.zip[mswNG_11.zip]
 
 |lvglMultiSwNG
 |6
@@ -53,7 +53,7 @@ Telemetry script `SCRIPTS/TELEMETRY/mswNG.lua` and alternative standalone tool
 `SCRIPTS/TOOLS/mswNG.lua`, sharing modules in `SCRIPTS/LIB/mswNG`.
 Up to four pages and twelve switches per page, with configurable names, addresses,
 outputs and physical/logical EdgeTX switch assignments.
-The telemetry variant continues evaluating switches and sending CRSF SET4/SET4M in the background;
+The telemetry variant continues evaluating switches and sending CRSF SET4/SET4M or S.Port WM in the background;
 the tool sends only while open. Configuration is model-specific, with lazily loaded LCD/editor modules.
 
 See link:SCRIPTS/LIB/mswNG/README.en.adoc[installation and operation].

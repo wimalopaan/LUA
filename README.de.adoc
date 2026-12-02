@@ -23,9 +23,9 @@ Wilhelm Meier <wilhelm.wm.meier@googlemail.com>
 |Projekt |Version |Sender / Anwendung |Download
 
 |mswNG
-|9
+|11
 |Monochrome Sender: Telemetrie-Skript und eigenstaendiges Tool
-|https://github.com/wimalopaan/LUA/releases/download/mswNG-v9/mswNG_9.zip[mswNG_9.zip]
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v11/mswNG_11.zip[mswNG_11.zip]
 
 |lvglMultiSwNG
 |6
@@ -55,7 +55,7 @@ Telemetrie-Skript `SCRIPTS/TELEMETRY/mswNG.lua` und alternativ das eigenstaendig
 Tool `SCRIPTS/TOOLS/mswNG.lua`, mit gemeinsamen Modulen in `SCRIPTS/LIB/mswNG`.
 Bis zu vier Seiten mit jeweils zwoelf Schaltern, konfigurierbaren Namen,
 Adressen, Ausgaengen und physischen/logischen EdgeTX-Schalterzuordnungen.
-Die Telemetrievariante wertet Schalter aus und sendet CRSF SET4/SET4M auch im
+Die Telemetrievariante wertet Schalter aus und sendet CRSF SET4/SET4M oder S.Port WM auch im
 Hintergrund; das Tool sendet nur, solange es geoeffnet ist.
 Die Konfiguration ist modellspezifisch; LCD- und Editormodule werden erst bei Bedarf geladen.
 
