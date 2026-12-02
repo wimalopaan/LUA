@@ -160,7 +160,7 @@ local function apply()
             c[6], c[4] = M.value, 0
         end
     end
-    if ok then app.changed(); M.editing, M.confirm = nil, nil else app.message = err end
+    if ok then app.changed(); M.editing, M.confirm, M.switches = nil, nil, nil else app.message = err end
 end
 
 local function enter()
@@ -216,7 +216,7 @@ function M.run(event)
         return
     end
     if M.editing then
-        if event == EVT_VIRTUAL_EXIT then M.editing = nil
+        if event == EVT_VIRTUAL_EXIT then M.editing, M.switches = nil, nil
         elseif event == EVT_VIRTUAL_ENTER then
             if M.editing == "text" and M.position < M.length then M.position = M.position + 1
             else apply() end

@@ -229,15 +229,15 @@ core.rebuild(sender, config)
 blocked = true
 tick(sender, config)
 packet(0, 0xea, 0xa1, 0x07, 1, 64, 0)
-assert(sender.pending and sender.error)
+assert(sender.map[1].failed and sender.error)
 blocked, inactive = false, true
 now = now + 9
 tick(sender, config)
-assert(sender.pending and sender.error == "CRSF/ELRS inaktiv")
+assert(sender.map[1].failed and sender.error == "CRSF/ELRS inaktiv")
 inactive = false
 now = now + 9
 tick(sender, config)
-assert(not sender.pending and not sender.error)
+assert(not sender.map[1].failed and not sender.error)
 hostTable.remove(config.pages)
 core.rebuild(sender, config)
 blocked = true
@@ -284,7 +284,8 @@ tick(sender, config)
 equal(frames[3][6], 36)
 tick(sender, config)
 equal(frames[4][5], 12)
-assert(not sender.pending)
+equal(sender.failedCount, 0)
+for _, group in ipairs(sender.groups) do assert(not group.dirty and not group.failed) end
 crossfireTelemetryPush = nil
 tick(sender, config)
 equal(sender.error, "CRSF API fehlt")
@@ -415,11 +416,11 @@ for time = 0, 99 do
     core.tick(sender, config, time)
 end
 equal(#frames, 10)
-assert(sender.error and sender.pending)
+assert(sender.error and sender.map[0].failed)
 blocked = false
 core.tick(sender, config, 100)
 equal(#frames, 11)
-assert(not sender.error and not sender.pending)
+assert(not sender.error and not sender.map[0].failed)
 
 -- Every actual push observes the configured pause, including success, rejection and unavailable RF.
 for protocol = 0, 1 do
@@ -1173,11 +1174,13 @@ for _ = 1, 3 do editor.run(EVT_VIRTUAL_NEXT) end
 equal(editor.displayValue(), "SAup")
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.pages[1][2][1][5], 1)
+equal(editor.switches, nil)
 editor.run(EVT_VIRTUAL_ENTER)
 editor.run(EVT_VIRTUAL_NEXT)
 equal(editor.displayValue(), "L01")
 editor.run(EVT_VIRTUAL_EXIT)
 equal(app.config.pages[1][2][1][5], 1)
+equal(editor.switches, nil)
 editor.run(EVT_VIRTUAL_ENTER)
 for _ = 1, 3 do editor.run(EVT_VIRTUAL_PREV) end
 editor.run(EVT_VIRTUAL_ENTER)
@@ -1544,7 +1547,7 @@ for _, menuBreak in ipairs({0x22, 0x29, 0x2a, 0x2b}) do
     run(input, menuBreak)
     background(input)
     equal(controls[2][4], 0)
-    assert(input.sender.pending)
+    assert(input.sender.failedCount > 0)
     blocked = false
     run(input)
     now = now + 10

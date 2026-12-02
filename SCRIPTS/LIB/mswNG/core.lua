@@ -134,7 +134,7 @@ function M.pageAddress(config, page, address)
 end
 
 function M.sender()
-    return {groups = {}, map = {}, cursor = 1, pending = true, payload = {},
+    return {groups = {}, map = {}, cursor = 1, payload = {},
             off = {[0] = {}, [1] = {}}, failedCount = 0, protocol = 0}
 end
 
@@ -172,6 +172,7 @@ function M.rebuild(sender, config)
     end
     for _, group in ipairs(sender.groups) do
         if group.value ~= group.previous then group.dirty = true end
+        group.previous = nil
     end
     if protocol == 1 then
         for i = #sender.groups, 1, -1 do
@@ -189,7 +190,6 @@ function M.rebuild(sender, config)
     end
     -- Keep removed addresses until an all-off packet has entered the transmit FIFO.
     sender.cursor = protocol == 1 and math.min(sender.cursor, math.max(1, #sender.groups)) or 1
-    sender.pending = true
 end
 
 function M.poll(sender, config)
@@ -277,15 +277,8 @@ local function tickCRSF(sender, config, now)
         recordGroup(sender, sender.map[payload[i]], now, queued, reason)
     end
     sender.error = pendingError(sender)
-    if not queued and config.autoRetry ~= 0 then
-        sender.pending = true
-        return
-    end
+    if not queued and config.autoRetry ~= 0 then return end
     sender.cursor = (sender.cursor + scanned - 1) % #groups + 1
-    sender.pending = sender.failedCount > 0
-    for _, group in ipairs(groups) do
-        if group.dirty then sender.pending = true; break end
-    end
     if queued then
         for i = #groups, 1, -1 do
             local group = groups[i]
