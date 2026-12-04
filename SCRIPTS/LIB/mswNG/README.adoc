@@ -136,22 +136,21 @@ Die CRSF-Zieladresse ist fest auf Broadcast `0x00` eingestellt.
 Die Schalteradressen (0 bis 255) bleiben unabhaengig davon konfigurierbar.
 Das Wiederholintervall gilt je Adresse und ist von 50 bis 10000 ms einstellbar
 (Standard: 1000 ms).
-`Paketpause ms` bestimmt den Mindestabstand zwischen allen Push-Aufrufen:
+`Paketpause ms` bestimmt den Mindestabstand zwischen allen Paketuebergaben:
 10 bis 1000 ms in 10-ms-Schritten, standardmaessig 100 ms.
 Die Pause gilt gemeinsam fuer S.Port und CRSF, auch bei Protokollwechseln,
-Abschaltungen und abgelehnten oder nicht verfuegbaren Uebergaben.
+Abschaltungen und abgelehnten Uebergaben.
+Vor jeder Uebergabe prueft das Skript den Sendepuffer durch einen argumentlosen
+Aufruf von `sportTelemetryPush()` bzw. `crossfireTelemetryPush()`.
+Ein belegter Puffer fuehrt nur zum Warten und verbraucht weder einen Sendeversuch
+noch die Paketpause. Ein inaktives HF-Modul wird gesondert gemeldet.
 Schalterbetaetigungen werden unabhaengig vom Intervall sofort zur Uebertragung
 vorgemerkt und vor regulaeren Wiederholungen gesendet, sobald die Paketpause abgelaufen ist.
 Mehrere Aenderungen waehrend der Wartezeit werden zum neuesten Zustand zusammengefasst.
 API-/Sendefehler werden angezeigt.
-`Auto-Retry` gilt modellbezogen fuer beide Protokolle:
-
-* `Ein` (Standard): Abgelehnte Aufrufe bleiben sendefaellig und werden fruehestens
-  nach der Paketpause erneut versucht.
-* `Aus`: Keine zusaetzlichen Wiederholversuche. Neue Schaltzustaende werden nach
-  der Paketpause versucht; unveraenderte Daten erst wieder nach dem eingestellten Intervall.
-  Abgelehnte Abschaltungen bleiben vorgemerkt und werden im normalen Intervall
-  wiederholt; Abschaltungen des aktuellen Protokolls behalten ihren Vorrang.
+Abgelehnte Uebergaben bleiben sendefaellig und werden automatisch fruehestens
+nach der Paketpause erneut versucht. Dies gilt auch fuer Abschaltungen;
+Abschaltungen des aktuellen Protokolls behalten ihren Vorrang.
 
 Fehler bleiben sichtbar, bis die betroffenen Daten angenommen wurden.
 Eine erfolgreiche Uebergabe an das Sendemodul ist keine Empfangsbestaetigung.
@@ -176,8 +175,7 @@ Geaenderte Adressen haben Vorrang vor Wiederholungen; innerhalb dieser Gruppen
 verarbeitet ein umlaufender Zeiger alle Adressen fair. Nur der Rueckgabewert `true`
 gilt als Annahme. Abgelehnte Adressen bleiben mit ihrem aktuellen Zustand
 ausstehend; der Fehler bleibt auch nach erfolgreichen Sendungen anderer Adressen sichtbar.
-Neue Schaltzustaende bleiben waehrend der Paketpause vorgemerkt,
-unabhaengig von der Auto-Retry-Einstellung.
+Neue Schaltzustaende bleiben waehrend der Paketpause vorgemerkt.
 Das konfigurierte Intervall gilt je Adresse.
 Das angesprochene Geraet darf nicht bereits als Telemetriesensor in EdgeTX
 registriert sein, da dies die Ausgabe blockieren kann. Eine Ablehnung meldet
@@ -202,10 +200,11 @@ Die Dateien `model-<hexkodierter Modellname>.a` und `.b` liegen in `SCRIPTS/LIB/
 Ein umbenanntes Modell erhaelt eine eigene Konfiguration; gleichnamige Modelle
 teilen sich die Dateien.
 Es gibt keine automatische Uebernahme der alten Telemetrie-/Widget-Konfiguration.
-Gelesen werden die Speicherformate 6 und 7; Formate 1 bis 5 werden nicht mehr unterstuetzt.
+Gelesen werden die Speicherformate 6 bis 8; Formate 1 bis 5 werden nicht mehr unterstuetzt.
 Format 6 behaelt seine Einstellungen und erhaelt eine Paketpause von 100 ms.
-Beim Speichern wird Format 7 mit zusaetzlicher Paketpause
-ohne CRSF-Zieladresse verwendet. Aeltere Skriptversionen koennen Format 7 nicht lesen.
+Die bisherige Auto-Retry-Einstellung aus Format 6 und 7 wird ignoriert.
+Beim Speichern wird Format 8 ohne Auto-Retry-Einstellung verwendet.
+Aeltere Skriptversionen koennen Format 8 nicht lesen.
 
 Gespeichert wird abwechselnd in zwei Dateien mit Generation und Pruefsumme.
 Die zuletzt gueltige Datei bleibt beim Schreiben unangetastet;

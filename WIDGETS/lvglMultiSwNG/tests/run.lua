@@ -11,6 +11,7 @@ debug.setmetatable("", nil)
 local fs, now, frames, switches, sources, definitions, full, blocked, truncate, writeFailure
 local readCount, writeCount, loads, dialogs, quality, objectCount, createdTypes
 local sportFrames, sportBlocked
+local crsfBusy, sportBusy
 COLOR_THEME_SECONDARY3, COLOR_THEME_PRIMARY3, COLOR_THEME_WARNING = 3, 4, 5
 RED = 6
 LCD_W, LCD_H = 480, 272
@@ -67,6 +68,7 @@ local function reset()
     readCount, writeCount, loads, dialogs, quality, objectCount = 0, 0, 0, {}, 0, 0
     createdTypes = {}
     sportFrames, sportBlocked = {}, false
+    crsfBusy, sportBusy = false, false
     io = {
         open = function(path, mode)
             if mode == "r" then
@@ -133,7 +135,11 @@ local function reset()
             return #text * 8, font == TINSIZE and 12 or font == SMLSIZE and 16 or 22
         end,
     }
+    local crsfReady, sportReady = false, false
     crossfireTelemetryPush = function(kind, payload)
+        if kind == nil then crsfReady = not crsfBusy; return crsfReady end
+        assert(crsfReady, "CRSF push without a free buffer")
+        crsfReady = false
         equal(kind, 0x32)
         assert(#payload <= 59, "CRSF frame too large")
         for _, value in ipairs(payload) do assert(value >= 0 and value <= 255 and value % 1 == 0) end
@@ -141,6 +147,9 @@ local function reset()
         return not blocked
     end
     sportTelemetryPush = function(physicalId, primId, dataId, value)
+        if physicalId == nil then sportReady = not sportBusy; return sportReady end
+        assert(sportReady, "S.Port push without a free buffer")
+        sportReady = false
         assert(physicalId >= 0 and physicalId <= 0x1b and physicalId % 1 == 0)
         assert(primId == 0x31 or primId == 0x10)
         assert(dataId >= 0 and dataId <= 0xffff and dataId % 1 == 0)
@@ -1125,7 +1134,7 @@ test("Set4M splits more than eighteen addresses without starvation", function()
     equal(encode(frames[3].payload), "0,234,161,7,36,0,0")
 end)
 
-test("Full CRSF FIFO retries; PWM rounds and uses configured output", function()
+test("Rejected CRSF pushes retry; PWM rounds and uses configured output", function()
     local data, sender = config.defaults(), crsf.new()
     data.controls[3].type = 5
     configure(sender, data, {}, config)
@@ -1139,6 +1148,106 @@ test("Full CRSF FIFO retries; PWM rounds and uses configured output", function()
     crsf.tick(sender, 3)
     equal(encode(frames[3].payload), "0,234,161,2,0,2,50")
     equal(sender.error, nil)
+end)
+
+test("Busy CRSF buffers preserve state, PWM, colors and shutdowns without a send attempt", function()
+    local data, sender = config.defaults(), crsf.new()
+    data.controls = {data.controls[1]}
+    data.controls[1].type, data.header.sendColors = 5, 1
+    configure(sender, data, {[1] = 40})
+    for lane = 1, 3 do
+        sender.lane = lane
+        crsfBusy = true
+        local groupCursor, propCursor, colorCursor = sender.groupCursor, sender.propCursor, sender.colorCursor
+        for time = 1, 3 do crsf.tick(sender, time) end
+        equal(#frames, lane - 1)
+        equal(sender.lane, lane)
+        equal(sender.groupCursor, groupCursor)
+        equal(sender.propCursor, propCursor)
+        equal(sender.colorCursor, colorCursor)
+        equal(sender.error, nil)
+        local item = lane == 2 and sender.props[1] or sender.groups[1]
+        if lane == 3 then assert(item.colorDirty)
+        else assert(item.dirty); equal(item.last, -100000) end
+        crsfBusy = false
+        crsf.tick(sender, 4)
+        equal(#frames, lane)
+        equal(frames[lane].payload[4], ({0x07, 0x02, 0x0a})[lane])
+    end
+    local previous = sender
+    sender = crsf.new()
+    data.controls = {}
+    configure(sender, data, {})
+    crsf.retireGroup(sender, previous, previous.groups[1])
+    crsf.retireProp(sender, previous, previous.props[1])
+    crsfBusy = true
+    for time = 5, 7 do crsf.tick(sender, time) end
+    equal(#frames, 3)
+    equal(sender.offIndex[0], 1)
+    assert(previous.groups[1].delivery.active and previous.props[1].delivery.active)
+    contains(sender.offError, "pending")
+    local native = crossfireTelemetryPush
+    crossfireTelemetryPush = function() return nil end
+    crsf.tick(sender, 8)
+    contains(sender.offError, "inactive")
+    crossfireTelemetryPush = native
+    crsf.tick(sender, 9)
+    contains(sender.offError, "busy")
+    crsfBusy = false
+    crsf.tick(sender, 10)
+    crsf.tick(sender, 11)
+    equal(#frames, 5)
+    equal(frames[4].payload[7], 0)
+    equal(frames[5].payload[7], 0)
+    equal(offCount(sender), 0)
+end)
+
+test("Busy S.Port buffers preserve WM and ACW state and shutdowns without failed requests", function()
+    for variant = 1, 3 do
+        local data, sender = config.defaults(), sport.new()
+        data.header.protocol, data.controls = variant, {data.controls[1]}
+        configure(sender, data, {[1] = 1})
+        local item = variant == 1 and sender.groups[1] or sender.props[1]
+        local before = #sportFrames
+        sportBusy = true
+        for time = 1, 3 do sport.tick(sender, time) end
+        equal(#sportFrames, before)
+        equal(sender.groupCursor, 1)
+        equal(sender.failedCount, 0)
+        equal(sender.error, nil)
+        assert(item.dirty and not item.failed)
+        equal(item.last, -100000)
+        sportBusy = false
+        sport.tick(sender, 4)
+        equal(#sportFrames, before + 1)
+        assert(not item.dirty and item.delivery.active)
+        local previous = sender
+        sender = sport.new()
+        data.controls = {}
+        configure(sender, data, {})
+        if variant == 1 then sport.retireGroup(sender, previous, item)
+        else sport.retireProp(sender, previous, item) end
+        sportBusy = true
+        for time = 5, 7 do sport.tick(sender, time) end
+        equal(#sportFrames, before + 1)
+        equal(sender.offIndex[variant], 1)
+        equal(sender.failedCount, 0)
+        assert(item.delivery.active)
+        contains(sender.offError, "pending")
+        local native = sportTelemetryPush
+        sportTelemetryPush = function() return nil end
+        sport.tick(sender, 8)
+        contains(sender.offError, "inactive")
+        sportTelemetryPush = native
+        sport.tick(sender, 9)
+        contains(sender.offError, "busy")
+        sportBusy = false
+        sport.tick(sender, 10)
+        equal(#sportFrames, before + 2)
+        equal(sportFrames[#sportFrames].payload[4], variant == 1 and 0 or item.prefix)
+        equal(offCount(sender), 0)
+        assert(not item.delivery.active)
+    end
 end)
 
 test("LED colors use RGB444 and can be requeued", function()
@@ -4176,7 +4285,7 @@ test("S.Port WM preserves failed requests and explicitly reports missing APIs", 
     sportTelemetryPush = function() return nil end
     sport.set(sender, 1, 0)
     sport.tick(sender, 3)
-    contains(sender.error, "not accepted")
+    contains(sender.error, "S.Port inactive")
     assert(sender.groups[1].dirty)
     equal(sender.groups[1].last, 2)
     sportTelemetryPush = nil
@@ -5035,7 +5144,7 @@ test("ACW retains busy and unavailable requests until their exact command is acc
         sportTelemetryPush = function() return nil end
         sport.set(sender, 1, 0)
         sport.tick(sender, 3)
-        contains(sender.error, "not accepted")
+        contains(sender.error, "S.Port inactive")
         assert(sender.props[1].dirty)
         equal(sender.props[1].last, 2)
         sportTelemetryPush = native
@@ -5225,6 +5334,7 @@ test("Blocked WM retirements do not starve ACW commands or ACW retirements", fun
     sport.retireGroup(sender, previous, previous.groups[1])
     local native = sportTelemetryPush
     sportTelemetryPush = function(physicalId, primId, dataId, value)
+        if physicalId == nil then return native() end
         local queued = native(physicalId, primId, dataId, value)
         if primId == 0x31 then return false end
         return queued
@@ -5534,6 +5644,7 @@ test("S.Port rejected entries stay pending without starving other entries or hid
         configure(sender, data, {[1] = 1, [2] = 1, [3] = 1})
         local rejecting = true
         sportTelemetryPush = function(physicalId, primId, dataId, value)
+            if physicalId == nil then return native() end
             sportBlocked = rejecting and (variant == 1 and dataId == 0x5100
                 or variant >= 2 and ((value >> 8) & 255) == 1)
             local result = native(physicalId, primId, dataId, value)
@@ -5588,6 +5699,7 @@ test("S.Port normal retry fairness never bypasses blocked same-mode shutdowns", 
         else sport.retireProp(sender, previous, previous.props[1]) end
         local rejecting = true
         sportTelemetryPush = function(physicalId, primId, dataId, value)
+            if physicalId == nil then return native() end
             sportBlocked = rejecting and (variant == 1 and dataId == 0x5100
                 or variant >= 2 and ((value >> 8) & 255) == 1)
             local result = native(physicalId, primId, dataId, value)

@@ -81,8 +81,13 @@ local function readStep(job)
     if err then return failure(job, err) end
     if not text then return end
     if job.phase == "header" then
-        local version, generation, pages, interval, menuAction, protocol, physicalId, appId, autoRetry, pause =
-            string.match(text, "^MSNG (7) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
+        local version, generation, pages, interval, menuAction, protocol, physicalId, appId, pause =
+            string.match(text, "^MSNG (8) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
+        local autoRetry
+        if not version then
+            version, generation, pages, interval, menuAction, protocol, physicalId, appId, autoRetry, pause =
+                string.match(text, "^MSNG (7) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
+        end
         if not version then
             version, generation, pages, interval, menuAction, protocol, physicalId, appId, autoRetry =
                 string.match(text, "^MSNG (6) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
@@ -91,10 +96,11 @@ local function readStep(job)
         if not generation or generation > 2147483647 or not pages or pages < 1 or pages > 4 then
             return failure(job, "SD: Falsches Dateiformat")
         end
+        if autoRetry and tonumber(autoRetry) > 1 then return failure(job, "Ungueltige Einstellungen") end
         job.generation, job.pagesLeft = generation, pages
         job.config = {pages = {}, interval = tonumber(interval), menuAction = tonumber(menuAction),
                       protocol = tonumber(protocol), sportPhysicalId = tonumber(physicalId),
-                      sportAppId = tonumber(appId), autoRetry = tonumber(autoRetry),
+                      sportAppId = tonumber(appId),
                       interpacketpause = tonumber(pause) or 10}
         job.phase = "page"
     elseif job.phase == "page" then
@@ -150,10 +156,10 @@ end
 local function writeStep(job)
     local text
     if job.page == 0 then
-        text = string.format("MSNG 7 %d %d %d %d %d %d %d %d %d\n", job.generation, #job.config.pages,
+        text = string.format("MSNG 8 %d %d %d %d %d %d %d %d\n", job.generation, #job.config.pages,
                              job.config.interval, job.config.menuAction or 0, job.config.protocol or 0,
                              job.config.sportPhysicalId or 0, job.config.sportAppId or 0x51,
-                             job.config.autoRetry or 1, job.config.interpacketpause or 10)
+                             job.config.interpacketpause or 10)
         job.page = 1
     elseif job.page > #job.config.pages then
         text = "E " .. job.sum .. "\n"

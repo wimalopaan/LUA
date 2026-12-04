@@ -15,6 +15,7 @@ local peakInstructions = 0
 local rightAligned
 local lastLeft, valueLeft
 local sportFrames
+local busy
 
 local function equal(actual, expected)
     assert(actual == expected, "expected " .. tostring(expected) .. ", got " .. tostring(actual))
@@ -23,9 +24,18 @@ end
 local function reset()
     fs, frames, now, draws, loads, handles = {}, {}, 0, {}, {}, 0
     blocked, inactive, writeError, truncate = false, false, false, false
+    busy = false
     switchValues = {}
     sportFrames = {}
+    local sportReady, crsfReady = false, false
     sportTelemetryPush = function(physicalId, primitive, dataId, value)
+        if physicalId == nil then
+            sportReady = not busy and not inactive
+            if inactive then return nil end
+            return sportReady
+        end
+        assert(sportReady, "S.Port push without a free buffer")
+        sportReady = false
         sportFrames[#sportFrames + 1] = {physicalId, primitive, dataId, value, at = now}
         if inactive then return nil end
         return not blocked
@@ -68,6 +78,13 @@ local function reset()
     model = {getInfo = function() return {name = "Model/1"} end}
     getTime = function() return now end
     crossfireTelemetryPush = function(kind, payload)
+        if kind == nil then
+            crsfReady = not busy and not inactive
+            if inactive then return nil end
+            return crsfReady
+        end
+        assert(crsfReady, "CRSF push without a free buffer")
+        crsfReady = false
         equal(kind, 0x32)
         assert(#payload <= 59)
         local copy = {}
@@ -422,65 +439,107 @@ core.tick(sender, config, 100)
 equal(#frames, 11)
 assert(not sender.error and not sender.map[0].failed)
 
--- Every actual push observes the configured pause, including success, rejection and unavailable RF.
+-- Busy and inactive buffers leave unsent data untouched.
 for protocol = 0, 1 do
-    for autoRetry = 0, 1 do
-        reset()
-        config = core.defaults()
-        config.protocol, config.autoRetry = protocol, autoRetry
-        config.interval, config.interpacketpause = 20, 7
-        sender = core.sender()
-        core.rebuild(sender, config)
-        local sent = protocol == 1 and sportFrames or frames
-        local function step(time)
-            now = time
-            core.tick(sender, config, now)
-            core.tick(sender, config, now)
-        end
-        step(0)
-        for time = 1, 6 do
-            config.pages[1][2][1][4] = time < 3 and 0 or 1
-            core.rebuild(sender, config)
-            step(time)
-        end
-        equal(#sent, 1)
-        step(7)
-        equal(#sent, 2)
-        equal(sent[2][protocol == 1 and 4 or 7], 1)
-        for time = 8, 26 do step(time) end
-        equal(#sent, 2)
-        step(27)
-        equal(#sent, 3)
-        blocked = true
-        config.pages[1][2][1][4] = 0
-        core.rebuild(sender, config)
-        for time = 28, 33 do step(time) end
-        equal(#sent, 3)
-        step(34)
-        equal(#sent, 4)
-        assert(sender.error)
-        local retryAt = 34 + (autoRetry == 1 and config.interpacketpause or config.interval)
-        for time = 35, retryAt - 1 do step(time) end
-        equal(#sent, 4)
-        blocked, inactive = false, true
-        step(retryAt)
-        equal(#sent, 5)
-        local successAt = retryAt + (autoRetry == 1 and config.interpacketpause or config.interval)
-        for time = retryAt + 1, successAt - 1 do step(time) end
-        equal(#sent, 5)
-        inactive = false
-        step(successAt)
-        equal(#sent, 6)
-        assert(not sender.error)
-        for i = 2, #sent do assert(sent[i].at - sent[i - 1].at >= config.interpacketpause) end
+    reset()
+    config = core.defaults()
+    config.protocol = protocol
+    sender = core.sender()
+    core.rebuild(sender, config)
+    local group, cursor = sender.groups[1], sender.cursor
+    local sent = protocol == 1 and sportFrames or frames
+    busy = true
+    for time = 0, 20 do core.tick(sender, config, time) end
+    equal(#sent, 0)
+    equal(sender.lastPush, nil)
+    equal(sender.cursor, cursor)
+    equal(group.last, -1000)
+    assert(group.dirty and not group.failed and not sender.error)
+    equal(sender.failedCount, 0)
+    inactive = true
+    core.tick(sender, config, 21)
+    equal(sender.error, protocol == 1 and "S.Port inaktiv" or "CRSF/ELRS inaktiv")
+    assert(group.dirty and not group.failed)
+    inactive, busy = false, false
+    config.pages[1][2][1][4] = 1
+    core.rebuild(sender, config)
+    core.tick(sender, config, 22)
+    equal(#sent, 1)
+    equal(sent[1][protocol == 1 and 4 or 7], 1)
+    equal(sender.lastPush, 22)
+    assert(not group.dirty and not sender.error)
+
+    config.protocol = 1 - protocol
+    core.rebuild(sender, config)
+    assert(sender.off[protocol][1])
+    busy = true
+    for time = 32, 35 do core.tick(sender, config, time) end
+    equal(#sent, 1)
+    equal(sender.lastPush, 22)
+    equal(#sender.off[protocol], 1)
+    assert(sender.offError)
+    busy = false
+    core.tick(sender, config, 36)
+    equal(#sent, 2)
+    equal(sent[2][protocol == 1 and 4 or 7], 0)
+    equal(#sender.off[protocol], 0)
+    assert(not sender.offError)
+end
+
+-- Actual pushes observe the pause; inactive RF does not count as a send attempt.
+for protocol = 0, 1 do
+    reset()
+    config = core.defaults()
+    config.protocol = protocol
+    config.interval, config.interpacketpause = 20, 7
+    sender = core.sender()
+    core.rebuild(sender, config)
+    local sent = protocol == 1 and sportFrames or frames
+    local function step(time)
+        now = time
+        core.tick(sender, config, now)
+        core.tick(sender, config, now)
     end
+    step(0)
+    for time = 1, 6 do
+        config.pages[1][2][1][4] = time < 3 and 0 or 1
+        core.rebuild(sender, config)
+        step(time)
+    end
+    equal(#sent, 1)
+    step(7)
+    equal(#sent, 2)
+    equal(sent[2][protocol == 1 and 4 or 7], 1)
+    for time = 8, 26 do step(time) end
+    equal(#sent, 2)
+    step(27)
+    equal(#sent, 3)
+    blocked = true
+    config.pages[1][2][1][4] = 0
+    core.rebuild(sender, config)
+    for time = 28, 33 do step(time) end
+    equal(#sent, 3)
+    step(34)
+    equal(#sent, 4)
+    assert(sender.error)
+    local retryAt = 34 + config.interpacketpause
+    for time = 35, retryAt - 1 do step(time) end
+    equal(#sent, 4)
+    blocked, inactive = false, true
+    step(retryAt)
+    equal(#sent, 4)
+    inactive = false
+    step(retryAt + 1)
+    equal(#sent, 5)
+    assert(not sender.error)
+    for i = 2, #sent do assert(sent[i].at - sent[i - 1].at >= config.interpacketpause) end
 end
 
 -- CRSF repeat deadlines belong to individual addresses, not to an entire multi-packet cycle.
-for autoRetry = 0, 1 do
+do
     reset()
     config = core.defaults()
-    config.autoRetry, config.interval, config.interpacketpause = autoRetry, 23, 7
+    config.interval, config.interpacketpause = 23, 7
     config.pages = {}
     for p = 1, 2 do
         local controls = {}
@@ -558,11 +617,11 @@ equal(frames[2][7], 0)
 equal(sportFrames[2][4], 0)
 assert(not sender.offError)
 
--- Retry off retains errors, but only changed states or the normal interval trigger another attempt.
+-- Rejections always retry after the pause and use the latest state, then resume normal repeats.
 for protocol = 0, 1 do
     reset()
     config = core.defaults()
-    config.protocol, config.autoRetry = protocol, 0
+    config.protocol = protocol
     sender = core.sender()
     core.rebuild(sender, config)
     local sent = protocol == 1 and sportFrames or frames
@@ -574,70 +633,36 @@ for protocol = 0, 1 do
         core.tick(sender, config, time)
         core.tick(sender, config, time)
     end
-    equal(#sent, 1)
+    equal(#sent, 3)
     assert(sender.error and sender.map[0].failed)
     config.pages[1][2][1][4] = 1
     core.rebuild(sender, config)
     core.tick(sender, config, 30)
-    equal(#sent, 2)
-    equal(sent[2][protocol == 1 and 4 or 7], 1)
-    for time = 31, 129 do core.tick(sender, config, time) end
-    equal(#sent, 2)
+    equal(#sent, 4)
+    equal(sent[4][protocol == 1 and 4 or 7], 1)
+    for time = 31, 39 do core.tick(sender, config, time) end
+    equal(#sent, 4)
     blocked = false
-    core.tick(sender, config, 130)
-    equal(#sent, 3)
+    core.tick(sender, config, 40)
+    equal(#sent, 5)
+    equal(sent[5][protocol == 1 and 4 or 7], 1)
     assert(not sender.error and not sender.map[0].failed)
     config.pages[1][2][1][4] = 0
     core.rebuild(sender, config)
-    core.tick(sender, config, 131)
-    equal(#sent, 3)
-    core.tick(sender, config, 140)
-    equal(#sent, 4)
-    core.tick(sender, config, 239)
-    equal(#sent, 4)
-    core.tick(sender, config, 240)
+    core.tick(sender, config, 41)
     equal(#sent, 5)
+    core.tick(sender, config, 50)
+    equal(#sent, 6)
+    equal(sent[6][protocol == 1 and 4 or 7], 0)
+    core.tick(sender, config, 149)
+    equal(#sent, 6)
+    core.tick(sender, config, 150)
+    equal(#sent, 7)
 end
 
--- Switching Auto-Retry changes scheduling without losing the pending state.
-for protocol = 0, 1 do
-    reset()
-    config = core.defaults()
-    config.protocol, config.autoRetry = protocol, 0
-    sender = core.sender()
-    core.rebuild(sender, config)
-    local sent = protocol == 1 and sportFrames or frames
-    blocked = true
-    core.tick(sender, config, 0)
-    config.autoRetry = 1
-    core.rebuild(sender, config)
-    core.tick(sender, config, 5)
-    equal(#sent, 1)
-    core.tick(sender, config, 10)
-    equal(#sent, 2)
-    config.autoRetry = 0
-    core.rebuild(sender, config)
-    core.tick(sender, config, 11)
-    equal(#sent, 2)
-    config.pages[1][2][1][4] = 1
-    core.rebuild(sender, config)
-    core.tick(sender, config, 12)
-    equal(#sent, 2)
-    core.tick(sender, config, 20)
-    equal(#sent, 3)
-    config.autoRetry = 1
-    core.rebuild(sender, config)
-    core.tick(sender, config, 21)
-    equal(#sent, 3)
-    blocked = false
-    core.tick(sender, config, 30)
-    equal(#sent, 4)
-    assert(not sender.error)
-end
-
--- Failed CRSF chunks must not block unattempted or newly changed addresses with retry off.
+-- Failed CRSF chunks retry without blocking unattempted or newly changed addresses.
 reset()
-config = {interval = 100, autoRetry = 0, pages = {}}
+config = {interval = 100, pages = {}}
 for p = 1, 2 do
     local controls = {}
     config.pages[p] = {0, controls, "mswNG"}
@@ -651,25 +676,24 @@ core.tick(sender, config, 0)
 equal(frames[1][5], 18)
 blocked = false
 core.tick(sender, config, 10)
-equal(frames[2][5], 2)
+equal(frames[2][5], 18)
 equal(frames[2][6], 18)
-assert(sender.error and sender.failedCount == 18)
+assert(sender.error and sender.failedCount == 2)
 config.pages[1][2][1][4] = 1
 core.rebuild(sender, config)
 core.tick(sender, config, 20)
-packet(0, 0xea, 0xa1, 0x07, 0, 0, 1)
-equal(sender.failedCount, 17)
-assert(sender.error)
+packet(0, 0xea, 0xa1, 0x09, 3, 0, 0, 1, 16, 0, 0, 17, 0, 0)
+equal(sender.failedCount, 0)
+assert(not sender.error)
 core.tick(sender, config, 99)
 equal(#frames, 3)
-core.tick(sender, config, 100)
+core.tick(sender, config, 110)
 equal(frames[4][5], 17)
 assert(not sender.error)
 
--- A rejected zero-state CRSF packet must survive cleanup after another address succeeds.
+-- A rejected zero-state CRSF packet retries alongside changed states before its address is removed.
 reset()
 config = core.defaults()
-config.autoRetry = 0
 assert(core.addPage(config))
 config.pages[1][2][1][4], config.pages[2][2][1][4] = 1, 1
 sender = core.sender()
@@ -684,39 +708,34 @@ config.pages[1][2][1][4] = 0
 core.rebuild(sender, config)
 blocked = false
 core.tick(sender, config, 20)
-packet(0, 0xea, 0xa1, 0x07, 0, 0, 0)
-assert(sender.map[1] and sender.map[1].failed and sender.error)
-core.tick(sender, config, 110)
-packet(0, 0xea, 0xa1, 0x07, 1, 0, 0)
+packet(0, 0xea, 0xa1, 0x09, 2, 0, 0, 0, 1, 0, 0)
 assert(not sender.map[1] and not sender.error)
 
--- Shutdowns stay queued and use either the retry delay or the normal interval.
+-- Shutdowns stay queued and automatically retry after the packet pause.
 for protocol = 0, 1 do
-    for autoRetry = 0, 1 do
-        reset()
-        config = core.defaults()
-        config.protocol, config.autoRetry = protocol, autoRetry
-        config.pages[1][2][1][4] = 1
-        sender = core.sender()
-        core.rebuild(sender, config)
-        core.tick(sender, config, 0)
-        local oldFrames = protocol == 1 and sportFrames or frames
-        config.protocol = 1 - protocol
-        core.rebuild(sender, config)
-        blocked = true
-        core.tick(sender, config, config.interpacketpause)
-        equal(#oldFrames, 2)
-        local retryAt = config.interpacketpause + (autoRetry == 1 and config.interpacketpause or config.interval)
-        for time = config.interpacketpause + 1, retryAt - 1 do core.tick(sender, config, time) end
-        equal(#oldFrames, 2)
-        assert(sender.offError and #sender.off[protocol] == 1)
-        blocked = false
-        core.tick(sender, config, retryAt)
-        core.tick(sender, config, retryAt + config.interpacketpause)
-        equal(#oldFrames, 3)
-        equal(oldFrames[3][protocol == 1 and 4 or 7], 0)
-        assert(not sender.offError and #sender.off[protocol] == 0)
-    end
+    reset()
+    config = core.defaults()
+    config.protocol = protocol
+    config.pages[1][2][1][4] = 1
+    sender = core.sender()
+    core.rebuild(sender, config)
+    core.tick(sender, config, 0)
+    local oldFrames = protocol == 1 and sportFrames or frames
+    config.protocol = 1 - protocol
+    core.rebuild(sender, config)
+    blocked = true
+    core.tick(sender, config, config.interpacketpause)
+    equal(#oldFrames, 2)
+    local retryAt = 2 * config.interpacketpause
+    for time = config.interpacketpause + 1, retryAt - 1 do core.tick(sender, config, time) end
+    equal(#oldFrames, 2)
+    assert(sender.offError and #sender.off[protocol] == 1)
+    blocked = false
+    core.tick(sender, config, retryAt)
+    core.tick(sender, config, retryAt + config.interpacketpause)
+    equal(#oldFrames, 3)
+    equal(oldFrames[3][protocol == 1 and 4 or 7], 0)
+    assert(not sender.offError and #sender.off[protocol] == 0)
 end
 
 -- A rejected address must not starve others; rebuilds must preserve WM fairness.
@@ -729,6 +748,7 @@ sender = core.sender()
 core.rebuild(sender, config)
 local nativeSport = sportTelemetryPush
 sportTelemetryPush = function(...)
+    if select("#", ...) == 0 then return nativeSport() end
     nativeSport(...)
     local frame = sportFrames[#sportFrames]
     return frame[3] % 256 ~= 0
@@ -741,7 +761,11 @@ end
 equal(#sportFrames, 12)
 for i = 1, 12 do equal(sportFrames[i][3], 0x5100 + i - 1) end
 assert(sender.error and sender.map[0].failed)
-sportTelemetryPush = function(...) nativeSport(...); return 1 end
+sportTelemetryPush = function(...)
+    if select("#", ...) == 0 then return nativeSport() end
+    nativeSport(...)
+    return 1
+end
 tick(sender, config)
 assert(sender.error and sender.map[0].failed)
 sportTelemetryPush = nativeSport
@@ -824,6 +848,7 @@ config.protocol = 0
 core.rebuild(sender, config)
 local restoredCRSF = 0
 crossfireTelemetryPush = function(kind, payload)
+    if kind == nil then return true end
     equal(kind, 0x32)
     equal(payload[7], 0)
     restoredCRSF = restoredCRSF + 1
@@ -856,7 +881,7 @@ tick(sender, config)
 config.sportAppId = 82
 core.rebuild(sender, config)
 equal(#sender.off[1], 0)
-for key, value in pairs({protocol = 2, sportPhysicalId = 28, sportAppId = 256, autoRetry = 2, interpacketpause = 0}) do
+for key, value in pairs({protocol = 2, sportPhysicalId = 28, sportAppId = 256, interpacketpause = 0}) do
     local invalidConfig = core.defaults()
     invalidConfig[key] = value
     assert(not core.validate(invalidConfig))
@@ -929,7 +954,6 @@ config.pages[1][2][1][1] = 'Licht "A"'
 config.pages[1][2][1][5] = -101
 config.menuAction = 1
 config.interpacketpause = 7
-config.autoRetry = 0
 config.protocol, config.sportPhysicalId, config.sportAppId = 1, 27, 255
 config.pages[1][2][2][6], config.pages[1][2][2][4] = 1, 1
 local saved = finish(storage.save(path, config, 0, 0))
@@ -938,7 +962,6 @@ equal(saved.slot, 1)
 local first = fs[path .. ".a"]
 config.pages[1][2][1][1] = "Heck"
 config.pages[1][3] = "Maschinenraum"
-config.autoRetry = 1
 saved = finish(storage.save(path, config, saved.slot, saved.generation))
 assert(not saved.error)
 equal(saved.slot, 2)
@@ -949,7 +972,7 @@ equal(loaded.result.pages[1][2][1][5], -101)
 equal(loaded.result.pages[1][3], "Maschinenraum")
 equal(loaded.result.menuAction, 1)
 equal(loaded.result.interpacketpause, 7)
-equal(loaded.result.autoRetry, 1)
+equal(loaded.result.autoRetry, nil)
 equal(loaded.result.protocol, 1)
 equal(loaded.result.sportPhysicalId, 27)
 equal(loaded.result.sportAppId, 255)
@@ -961,7 +984,7 @@ fs[path .. ".b"] = string.gsub(second, "4865636b", "4865636a")
 loaded = finish(storage.load(path))
 assert(loaded.warning and not loaded.error)
 equal(loaded.generation, 1)
-equal(loaded.result.autoRetry, 0)
+equal(loaded.result.autoRetry, nil)
 fs[path .. ".b"] = second .. "unexpected\n"
 loaded = finish(storage.load(path))
 assert(loaded.warning and not loaded.error)
@@ -1038,44 +1061,62 @@ for _, old in ipairs({
     equal(handles, 0)
 end
 
--- Format 6 retains its settings and gains the default packet pause when upgraded to format 7.
-reset()
-path = storage.path()
-local legacy = "MSNG 6 13 1 100 1 1 27 255 0\nP 12 1 4465636b\nS -1 8 0 1 4c6567616379\n"
-local legacySum = 0
-for i = 1, #legacy do legacySum = (legacySum * 33 + string.byte(legacy, i)) % 65521 end
-fs[path .. ".a"] = legacy .. "E " .. legacySum .. "\n"
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.result.autoRetry, 0)
-equal(loaded.result.interpacketpause, 10)
-equal(loaded.result.protocol, 1)
-equal(loaded.result.sportPhysicalId, 27)
-equal(loaded.result.sportAppId, 255)
-equal(loaded.result.menuAction, 1)
-equal(loaded.result.pages[1][1], 12)
-equal(loaded.result.pages[1][3], "Deck")
-equal(loaded.result.pages[1][2][1][1], "Legacy")
-equal(loaded.result.pages[1][2][1][6], 1)
-equal(loaded.generation, 13)
-saved = finish(storage.save(path, loaded.result, loaded.slot, loaded.generation))
-assert(not saved.error, saved.error)
-assert(string.find(fs[path .. ".b"], "MSNG 7 14 1 100 1 1 27 255 0 10\n", 1, true) == 1)
-loaded = finish(storage.load(path))
-assert(not loaded.error, loaded.error)
-equal(loaded.result.autoRetry, 0)
-equal(loaded.result.interpacketpause, 10)
-equal(loaded.result.protocol, 1)
-equal(loaded.generation, 14)
+-- Legacy files retain their settings but discard either retry choice when upgraded to format 8.
+for _, format in ipairs({6, 7}) do
+    for previousRetry = 0, 1 do
+        reset()
+        path = storage.path()
+        local pause = format == 7 and 7 or 10
+        local legacy = string.format("MSNG %d 13 1 100 1 1 27 255 %d%s\n", format, previousRetry,
+                                     format == 7 and " 7" or "") ..
+                       "P 12 1 4465636b\nS -1 8 0 1 4c6567616379\n"
+        local sum = 0
+        for i = 1, #legacy do sum = (sum * 33 + string.byte(legacy, i)) % 65521 end
+        fs[path .. ".a"] = legacy .. "E " .. sum .. "\n"
+        loaded = finish(storage.load(path))
+        assert(not loaded.error, loaded.error)
+        equal(loaded.result.autoRetry, nil)
+        equal(loaded.result.interpacketpause, pause)
+        equal(loaded.result.protocol, 1)
+        equal(loaded.result.sportPhysicalId, 27)
+        equal(loaded.result.sportAppId, 255)
+        equal(loaded.result.menuAction, 1)
+        equal(loaded.result.pages[1][1], 12)
+        equal(loaded.result.pages[1][3], "Deck")
+        equal(loaded.result.pages[1][2][1][1], "Legacy")
+        equal(loaded.result.pages[1][2][1][6], 1)
+        equal(loaded.generation, 13)
+        sender = core.sender()
+        core.rebuild(sender, loaded.result)
+        blocked = true
+        core.tick(sender, loaded.result, 0)
+        blocked = false
+        core.tick(sender, loaded.result, pause)
+        equal(#sportFrames, 2)
+        assert(not sender.error and not sender.map[12].failed)
+        saved = finish(storage.save(path, loaded.result, loaded.slot, loaded.generation))
+        assert(not saved.error, saved.error)
+        assert(string.find(fs[path .. ".b"], "MSNG 8 14 1 100 1 1 27 255 " .. pause .. "\n", 1, true) == 1)
+        loaded = finish(storage.load(path))
+        assert(not loaded.error, loaded.error)
+        equal(loaded.result.autoRetry, nil)
+        equal(loaded.result.interpacketpause, pause)
+        equal(loaded.result.protocol, 1)
+        equal(loaded.generation, 14)
+    end
+end
 
-for _, setting in ipairs({"", " 0", " 101", " -1", " 1.5"}) do
-    reset()
-    local malformed = "MSNG 7 1 1 100 0 0 0 81 1" .. setting .. "\nP 0 0 4465636b\n"
-    local sum = 0
-    for i = 1, #malformed do sum = (sum * 33 + string.byte(malformed, i)) % 65521 end
-    fs[storage.path() .. ".a"] = malformed .. "E " .. sum .. "\n"
-    loaded = finish(storage.load(storage.path()))
-    assert(loaded.error and not loaded.result)
+for _, format in ipairs({7, 8}) do
+    for _, setting in ipairs({"", " 0", " 101", " -1", " 1.5"}) do
+        reset()
+        local malformed = "MSNG " .. format .. " 1 1 100 0 0 0 81" ..
+                          (format == 7 and " 1" or "") .. setting .. "\nP 0 0 4465636b\n"
+        local sum = 0
+        for i = 1, #malformed do sum = (sum * 33 + string.byte(malformed, i)) % 65521 end
+        fs[storage.path() .. ".a"] = malformed .. "E " .. sum .. "\n"
+        loaded = finish(storage.load(storage.path()))
+        assert(loaded.error and not loaded.result)
+    end
 end
 
 for _, setting in ipairs({"", " 2"}) do
@@ -1233,7 +1274,7 @@ equal(editor.displayValue(), "CRSF")
 editor.run(EVT_VIRTUAL_NEXT)
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.protocol, 1)
-equal(editor.count(), 12)
+equal(editor.count(), 11)
 for _, setting in ipairs({{8, "sportPhysicalId", 1}, {9, "sportAppId", 82}}) do
     editor.row = setting[1]
     editor.run(EVT_VIRTUAL_ENTER)
@@ -1249,7 +1290,7 @@ editor.run(EVT_VIRTUAL_ENTER)
 editor.run(EVT_VIRTUAL_PREV)
 editor.run(EVT_VIRTUAL_ENTER)
 equal(app.config.protocol, 0)
-equal(editor.count(), 10)
+equal(editor.count(), 9)
 editor.row = editor.count()
 equal(editor.run(EVT_VIRTUAL_ENTER), "close")
 editor.run(EVT_VIRTUAL_NEXT)
@@ -1258,7 +1299,7 @@ equal(editor.row, 1)
 for protocol = 0, 1 do
     app.config.protocol = protocol
     app.config.interpacketpause = 10
-    editor.row = editor.count() - 2
+    editor.row = editor.count() - 1
     local pauseLabel, pauseValue = editor.item(editor.row)
     equal(pauseLabel, "Paketpause ms")
     equal(pauseValue, 100)
@@ -1270,23 +1311,9 @@ for protocol = 0, 1 do
     editor.run(EVT_VIRTUAL_NEXT)
     editor.run(EVT_VIRTUAL_ENTER)
     equal(app.config.interpacketpause, 11)
-    editor.row = editor.count() - 1
-    local label, value = editor.item(editor.row)
-    equal(label, "Auto-Retry")
-    equal(value, "Ein")
-    editor.run(EVT_VIRTUAL_ENTER)
-    editor.run(EVT_VIRTUAL_PREV)
-    equal(editor.displayValue(), "Aus")
-    editor.run(EVT_VIRTUAL_EXIT)
-    equal(app.config.autoRetry, 1)
-    editor.run(EVT_VIRTUAL_ENTER)
-    editor.run(EVT_VIRTUAL_PREV)
-    editor.run(EVT_VIRTUAL_ENTER)
-    equal(app.config.autoRetry, 0)
-    editor.run(EVT_VIRTUAL_ENTER)
     editor.run(EVT_VIRTUAL_NEXT)
-    editor.run(EVT_VIRTUAL_ENTER)
-    equal(app.config.autoRetry, 1)
+    equal(editor.item(editor.row), "Zurueck")
+    equal(editor.run(EVT_VIRTUAL_ENTER), "close")
 end
 
 -- A completely empty page remains editable and receives output 1 when adding again.
@@ -1501,7 +1528,7 @@ for _, size in ipairs({{128, 64}, {212, 64}, {128, 96}, {212, 96}}) do
     equal(rightAligned["1000"], LCD_W - 1)
     for _ = 1, 5 do run(t, EVT_VIRTUAL_NEXT) end
     see("Softwareversion")
-    equal(rightAligned["11"], LCD_W - 1)
+    equal(rightAligned["12"], LCD_W - 1)
     run(t, EVT_VIRTUAL_ENTER)
     see("Softwareversion")
     for _ = 1, 5 do run(t, EVT_VIRTUAL_PREV) end

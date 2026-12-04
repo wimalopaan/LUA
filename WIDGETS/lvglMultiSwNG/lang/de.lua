@@ -2,6 +2,8 @@
 -- Copyright (C) 2026 Wilhelm Meier
 
 return {
+    ["S.Port inactive: select an S.Port RF module"] = "S.Port inaktiv: S.Port-HF-Modul auswählen",
+    ["S.Port transmit queue busy"] = "S.Port-Sendepuffer belegt",
     ["Global widget settings"] = "Widget-Einstellungen",
     ["Tab settings"] = "Tab-Einstellungen",
     ["button:Tab settings"] = "Tab Einstellungen",

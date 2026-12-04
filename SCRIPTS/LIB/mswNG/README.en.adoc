@@ -135,22 +135,21 @@ These IDs are retained in CRSF mode but have no effect there.
 The CRSF destination is fixed to broadcast `0x00`.
 Switch addresses (0 through 255) remain independently configurable.
 The repeat interval applies per address and ranges from 50 to 10000 ms (default: 1000 ms).
-`Paketpause ms` sets the minimum spacing between all push calls:
+`Paketpause ms` sets the minimum spacing between all packet handoffs:
 10 to 1000 ms in 10 ms steps, defaulting to 100 ms.
 The pause is shared by S.Port and CRSF, including protocol changes, shutdowns,
-rejected calls and calls reporting unavailable RF.
+and rejected calls.
+Before each handoff, the script checks the transmit buffer by calling
+`sportTelemetryPush()` or `crossfireTelemetryPush()` without arguments.
+A busy buffer only causes waiting and consumes neither a send attempt nor
+the packet pause. An inactive RF module is reported separately.
 Switch changes are immediately scheduled regardless of the interval and take
 priority over periodic repeats once the packet pause has elapsed.
 Multiple changes during the wait are coalesced into the latest state.
 API/transmission errors are displayed.
-`Auto-Retry` is stored per model and applies to both protocols:
-
-* `Ein` (default): Rejected calls remain due and are retried no sooner
-  than after the packet pause.
-* `Aus`: No additional retries. New switch states are attempted after the packet pause;
-  unchanged data is attempted again only after the configured interval.
-  Rejected shutdowns remain pending and are retried at the normal interval;
-  shutdowns for the current protocol retain priority.
+Rejected handoffs remain due and are retried automatically no sooner than
+after the packet pause. This also applies to shutdowns;
+shutdowns for the current protocol retain priority.
 
 Errors remain visible until the affected data has been accepted.
 Successful handoff to the RF module is not a receiver acknowledgement.
@@ -175,8 +174,7 @@ Changed addresses take priority over repeats; a rotating cursor processes addres
 fairly within each category. Only return value `true` counts
 as acceptance. Rejected addresses remain pending with their current state;
 the error remains visible even after successful transmissions to other addresses.
-New switch states remain pending during the packet pause,
-regardless of the Auto-Retry setting.
+New switch states remain pending during the packet pause.
 The configured interval applies per address.
 The target device must not already be registered as a telemetry sensor in EdgeTX,
 as this can block output. Rejections therefore report RF configuration,
@@ -199,10 +197,11 @@ to the current session; an asterisk marks unsaved changes.
 Files `model-<hex-encoded model name>.a` and `.b` are stored in `SCRIPTS/LIB/mswNG`.
 Renaming a model creates a separate configuration; models with identical names share files.
 Old telemetry/widget configurations are not imported automatically.
-Storage formats 6 and 7 are readable; formats 1 through 5 are no longer supported.
+Storage formats 6 through 8 are readable; formats 1 through 5 are no longer supported.
 Format 6 retains its settings and receives a packet pause of 100 ms.
-Saving uses format 7, adding the packet pause and no CRSF destination.
-Older script versions cannot read format 7.
+The former Auto-Retry setting in formats 6 and 7 is ignored.
+Saving uses format 8 without an Auto-Retry setting.
+Older script versions cannot read format 8.
 
 Storage alternates between two files with a generation number and checksum.
 The last valid file remains untouched while writing;

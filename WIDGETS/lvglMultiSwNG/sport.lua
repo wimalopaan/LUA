@@ -6,6 +6,7 @@ local t = app.t
 local outputs = app.outputs
 local M = {invalidate = outputs.invalidate}
 local REQUEST_ERROR = t("S.Port packet not accepted: check RF module, queue and sensor conflict")
+local INACTIVE = t("S.Port inactive: select an S.Port RF module")
 
 function M.new()
     local sender = outputs.new()
@@ -48,16 +49,33 @@ function M.set(sender, id, value)
 end
 
 local function available(sender)
+    if sender.apiError and sender.error == sender.apiError then sender.error = nil end
     sender.apiError = type(sportTelemetryPush) ~= "function" and t("S.Port API unavailable") or nil
     return sender.apiError == nil
 end
 
-local function push(sender, payload)
+local function ready(sender)
     if not available(sender) then sender.error = sender.apiError; return end
+    local free = sportTelemetryPush()
+    if free == nil then
+        sender.apiError, sender.error = INACTIVE, INACTIVE
+    end
+    return free == true
+end
+
+local function send(sender, payload)
     local queued = sportTelemetryPush(payload[1], payload[2], payload[3], payload[4])
     if queued == true then sender.error = nil
     else sender.error = REQUEST_ERROR end
     return queued == true
+end
+
+local function push(sender, payload)
+    if not ready(sender) then
+        sender.error = sender.error or t("S.Port transmit queue busy")
+        return false
+    end
+    return send(sender, payload)
 end
 
 function M.retireGroup(sender, previous, group)
@@ -78,9 +96,9 @@ function M.retireProp(sender, previous, prop)
 end
 
 function M.tick(sender, now)
-    local ready = available(sender)
+    local apiAvailable = available(sender)
     sender.error = sender.apiError or (sender.failedCount > 0 and REQUEST_ERROR or nil)
-    if outputs.tickOff(sender) or not ready then return end
+    if outputs.tickOff(sender) or not apiAvailable or not ready(sender) then return end
     local acw = sender.variant >= 2
     local list = acw and sender.props or sender.groups
     local count = #list
@@ -92,7 +110,7 @@ function M.tick(sender, now)
             local payload
             if acw then payload = {sender.physicalId, 0x10, sender.dataId, group.prefix + group.value}
             else payload = {sender.physicalId, 0x31, sender.appId * 256 + group.key, group.value} end
-            local queued = push(sender, payload)
+            local queued = send(sender, payload)
             sender.groupCursor = index % count + 1
             if queued then
                 group.last, group.dirty, group.epoch = now, false, sender.epoch

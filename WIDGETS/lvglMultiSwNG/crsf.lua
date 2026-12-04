@@ -8,6 +8,8 @@ local M = {addControl = outputs.addControl, set = outputs.set, invalidate = outp
 local push
 local SERIAL_UNAVAILABLE = t("Simulator serialWrite API unavailable")
 local CRSF_UNAVAILABLE = t("CRSF API unavailable")
+local INACTIVE = t("CRSF inactive: select a CRSF/ELRS RF module")
+local BUSY = t("CRSF transmit queue busy")
 
 function M.new()
     local simulator = false
@@ -171,8 +173,16 @@ local function available(sender)
     return true
 end
 
-push = function(sender, payload)
+local function ready(sender)
     if not available(sender) then return end
+    if sender.simulator then return true end
+    local free = crossfireTelemetryPush()
+    if free == nil then sender.error = INACTIVE; return end
+    if sender.error == INACTIVE or sender.error == BUSY then sender.error = nil end
+    return free == true
+end
+
+local function send(sender, payload)
     local queued
     if sender.simulator then
         serialPush(payload)
@@ -181,20 +191,29 @@ push = function(sender, payload)
         -- EdgeTX appends both CRCs. A full transmit FIFO must not lose state.
         queued = crossfireTelemetryPush(0x32, payload)
     end
-    if queued == nil then sender.error = t("CRSF inactive: select a CRSF/ELRS RF module")
-    elseif not queued then sender.error = t("CRSF transmit queue busy")
+    if queued == nil then sender.error = INACTIVE
+    elseif not queued then sender.error = BUSY
     else sender.error = nil end
     return queued
 end
+
+push = function(sender, payload)
+    if not ready(sender) then
+        sender.error = sender.error or BUSY
+        return false
+    end
+    return send(sender, payload)
+end
+
 function M.tick(sender, now)
-    local ready = available(sender)
-    if outputs.tickOff(sender) or not ready then return end
+    local apiAvailable = available(sender)
+    if outputs.tickOff(sender) or not apiAvailable or not ready(sender) then return end
     local lanes = {groupPacket, propPacket, colorPacket}
     for offset = 0, 2 do
         local lane = (sender.lane + offset - 1) % 3 + 1
         local payload, sent = lanes[lane](sender, now)
         if payload then
-            if push(sender, payload) then
+            if send(sender, payload) then
                 sent()
                 sender.lane = lane % 3 + 1
             end

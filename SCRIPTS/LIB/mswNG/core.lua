@@ -5,7 +5,6 @@ local M = {maxPages = 4, maxSwitches = 12, nameLength = 12, titleLength = 20, de
 M.menuActions = {"Aus", "Bedienung", "Naechste Seite", "Setup"}
 M.controlTypes = {"Schalter", "Taster"}
 M.protocols = {"CRSF", "S.Port WM"}
-M.retryModes = {"Aus", "Ein"}
 
 function M.remove(items, index)
     local count = #items
@@ -58,7 +57,7 @@ function M.addPage(config)
 end
 
 function M.defaults()
-    local config = {pages = {}, interval = 100, interpacketpause = 10, menuAction = 0, autoRetry = 1,
+    local config = {pages = {}, interval = 100, interpacketpause = 10, menuAction = 0,
                     protocol = 0, sportPhysicalId = 0, sportAppId = 0x51}
     M.addPage(config)
     return config
@@ -79,7 +78,6 @@ function M.validate(config)
         or (config.protocol ~= nil and not integer(config.protocol, 0, 1))
         or (config.sportPhysicalId ~= nil and not integer(config.sportPhysicalId, 0, 27))
         or (config.sportAppId ~= nil and not integer(config.sportAppId, 0, 255))
-        or (config.autoRetry ~= nil and not integer(config.autoRetry, 0, 1))
         or #config.pages < 1 or #config.pages > M.maxPages then
         return nil, "Ungueltige Einstellungen"
     end
@@ -212,7 +210,7 @@ function M.poll(sender, config)
 end
 
 local function due(group, config, now)
-    return group.dirty or (config.autoRetry ~= 0 and group.failed)
+    return group.dirty or group.failed
         or now < group.last or now - group.last >= config.interval
 end
 
@@ -236,6 +234,20 @@ local function pendingError(sender)
     end
 end
 
+local function ready(protocol)
+    local push
+    if protocol == 1 then push = sportTelemetryPush
+    else push = crossfireTelemetryPush end
+    if type(push) ~= "function" then
+        return false, protocol == 1 and "S.Port API fehlt" or "CRSF API fehlt"
+    end
+    local free = push()
+    if free == nil then
+        return false, protocol == 1 and "S.Port inaktiv" or "CRSF/ELRS inaktiv"
+    end
+    return free == true
+end
+
 local function pushCRSF(sender, now, payload)
     sender.lastPush = now
     local queued = crossfireTelemetryPush(0x32, payload)
@@ -243,11 +255,9 @@ local function pushCRSF(sender, now, payload)
 end
 
 local function tickCRSF(sender, config, now)
-    if type(crossfireTelemetryPush) ~= "function" then
-        sender.error = "CRSF API fehlt"
-        return
-    end
-    sender.error = pendingError(sender)
+    local free, reason = ready(0)
+    sender.error = reason or pendingError(sender)
+    if not free then return end
     local groups, payload = sender.groups, sender.payload
     if #groups == 0 then sender.error = nil; return end
     for i = #payload, 1, -1 do payload[i] = nil end
@@ -277,7 +287,7 @@ local function tickCRSF(sender, config, now)
         recordGroup(sender, sender.map[payload[i]], now, queued, reason)
     end
     sender.error = pendingError(sender)
-    if not queued and config.autoRetry ~= 0 then return end
+    if not queued then return end
     sender.cursor = (sender.cursor + scanned - 1) % #groups + 1
     if queued then
         for i = #groups, 1, -1 do
@@ -301,8 +311,9 @@ local function pushSport(sender, now, physicalId, appId, address, value)
 end
 
 local function tickSport(sender, config, now)
-    if type(sportTelemetryPush) ~= "function" then sender.error = "S.Port API fehlt"; return end
-    sender.error = pendingError(sender)
+    local free, reason = ready(1)
+    sender.error = reason or pendingError(sender)
+    if not free then return end
     local groups, selected = sender.groups
     for offset = 0, #groups - 1 do
         local index = (sender.cursor + offset - 1) % #groups + 1
@@ -318,7 +329,7 @@ local function tickSport(sender, config, now)
     sender.error = pendingError(sender)
 end
 
-local function tickOff(sender, config, now)
+local function tickOff(sender, now)
     local protocol = sender.protocol
     if #sender.off[protocol] == 0 then
         if sender.offTurn then sender.offTurn = false; return end
@@ -328,8 +339,7 @@ local function tickOff(sender, config, now)
     end
     local queue = sender.off[protocol]
     local item, queued = queue[1]
-    if config.autoRetry == 0 and item.last and now >= item.last
-        and now - item.last < config.interval then return true end
+    if not ready(protocol) then return true end
     if protocol == 1 then
         queued = pushSport(sender, now, item.physicalId, item.appId, item.address, 0)
     elseif type(crossfireTelemetryPush) == "function" then
@@ -339,7 +349,6 @@ local function tickOff(sender, config, now)
         payload[5], payload[6], payload[7] = item.address, 0, 0
         queued = pushCRSF(sender, now, payload)
     end
-    if queued ~= nil then item.last = now end
     if queued then M.remove(queue, 1) end
     return true
 end
@@ -347,7 +356,7 @@ end
 function M.tick(sender, config, now)
     if not sender.lastPush or now < sender.lastPush
         or now - sender.lastPush >= (config.interpacketpause or 10) then
-        if not tickOff(sender, config, now) then
+        if not tickOff(sender, now) then
             if sender.protocol == 1 then tickSport(sender, config, now)
             else tickCRSF(sender, config, now) end
         end
