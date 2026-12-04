@@ -87,4 +87,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "$WIDGET_NAME $VERSION" \
             --notes "Only $WIDGET_NAME, version $VERSION. Extract the ZIP into the root of the EdgeTX SD card. Existing model configurations are not included." \
-            --latest=false
+            --latest=true
