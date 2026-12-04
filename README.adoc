@@ -22,14 +22,14 @@ link:README.de.adoc[Deutsch] | *English*
 |Project |Version |Radios / application |Download
 
 |mswNG
-|11
+|12
 |Monochrome radios: telemetry script and standalone tool
-|https://github.com/wimalopaan/LUA/releases/download/mswNG-v11/mswNG_11.zip[mswNG_11.zip]
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v12/mswNG_12.zip[mswNG_12.zip]
 
 |lvglMultiSwNG
-|6
+|7
 |Color radios: LVGL widget
-|https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v7/lvglMultiSwNG_7.zip[lvglMultiSwNG_7.zip]
 |===
 
 Extract the selected ZIP into the root of the EdgeTX SD card.

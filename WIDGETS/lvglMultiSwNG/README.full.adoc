@@ -8,7 +8,7 @@
 [cols="1,1,2",options="header"]
 |===
 |Projekt |Version |Download
-|lvglMultiSwNG |6 |https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|lvglMultiSwNG |7 |https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v7/lvglMultiSwNG_7.zip[lvglMultiSwNG_7.zip]
 |===
 
 Gesicherte ausführliche Fassung. link:README.adoc[Kurzfassung] |

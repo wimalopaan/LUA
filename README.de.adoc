@@ -23,14 +23,14 @@ Wilhelm Meier <wilhelm.wm.meier@googlemail.com>
 |Projekt |Version |Sender / Anwendung |Download
 
 |mswNG
-|11
+|12
 |Monochrome Sender: Telemetrie-Skript und eigenstaendiges Tool
-|https://github.com/wimalopaan/LUA/releases/download/mswNG-v11/mswNG_11.zip[mswNG_11.zip]
+|https://github.com/wimalopaan/LUA/releases/download/mswNG-v12/mswNG_12.zip[mswNG_12.zip]
 
 |lvglMultiSwNG
-|6
+|7
 |Sender mit Farbdisplay: LVGL-Widget
-|https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v6/lvglMultiSwNG_6.zip[lvglMultiSwNG_6.zip]
+|https://github.com/wimalopaan/LUA/releases/download/lvglMultiSwNG-v7/lvglMultiSwNG_7.zip[lvglMultiSwNG_7.zip]
 |===
 
 Die ausgewaehlte ZIP in das Wurzelverzeichnis der EdgeTX-SD-Karte entpacken.
