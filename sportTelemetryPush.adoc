@@ -1,0 +1,285 @@
+= sportTelemetryPush(): Fehlerursachen und korrektes Senden
+:toc:
+:toc-title: Inhaltsverzeichnis
+
+Stand: 5. Dezember 2026.
+
+Diese Zusammenfassung behandelt den S.Port-Uplink von EdgeTX-Lua zum
+Empfaenger und zu einem Geraet an dessen S.Port-Bus, insbesondere MultiSwitch.
+Grundlage sind die unten verlinkten EdgeTX-PRs ab 8202 und MPM-PR 1224.
+Die referenzierten PRs werden auf GitHub unter dem Autor `raphaelcoeffic`
+gefuehrt.
+
+== Kurzfassung
+
+Das beobachtete Verhalten ist nicht durch einen einzigen Fehler erklaert.
+Es gibt mehrere unabhaengige Probleme in EdgeTX und im Multiprotokoll-Modul
+(MPM), die je nach HF-Modul unterschiedliche Auswirkungen haben:
+
+[cols="1,2,2",options="header"]
+|===
+|Pfad |Fehler |Auswirkung
+
+|XJT / R9M mit PXX1
+|EdgeTX uebersieht S.Port-Polls.
+|Mehrsekundige Sendepausen; bereits angenommene Pakete koennen ablaufen.
+
+|ISRM / ACCESS mit PXX2
+|EdgeTX uebergibt bereits escapte statt rohe Paketdaten.
+|Daten mit `0x7D` oder `0x7E` werden durch doppeltes Byte-Stuffing beschaedigt.
+
+|Modell mit Sensor auf derselben Data-ID
+|EdgeTX leitet das Paket anhand fehlerhaft interpretierter Sensorherkunft weiter.
+|Paket geht an das falsche Ziel und bleibt bis zum Timeout liegen.
+
+|MPM mit FrSkyX / FrSkyX2 / FrSkyA
+|Ringpuffer kann ungesendete Bytes ueberschreiben; Freigabe wird zu spaet gemeldet.
+|Beschaedigte Pakete bei Ueberlast und vermeidbare Pausen beim Wiederanlaufen.
+|===
+
+Korrektes Lua-Handling ist zusaetzlich notwendig, behebt diese Firmwarefehler
+aber nicht: vor jeder Uebergabe die Bereitschaft argumentlos abfragen,
+den Rueckgabewert der eigentlichen Uebergabe pruefen und Annahme nicht mit
+Zustellung verwechseln.
+
+== Was sportTelemetryPush() tatsaechlich bestaetigt
+
+EdgeTX verwendet fuer diesen Ausgang einen Sendeslot fuer ein ausstehendes
+Paket. Das ist nicht der Telemetrie-Eingangs-FIFO und auch nicht der
+nachgelagerte Sendepuffer im HF-Modul.
+
+[cols="1,2",options="header"]
+|===
+|Aufruf / Ergebnis |Bedeutung
+
+|`sportTelemetryPush()` -> `true`
+|Der EdgeTX-Ausgangspuffer ist frei.
+
+|`sportTelemetryPush()` -> `false`
+|Der Ausgangspuffer ist noch belegt.
+
+|`sportTelemetryPush()` -> `nil`
+|Die aktuelle Modul-/Protokollkonfiguration unterstuetzt diesen S.Port-Pfad nicht.
+
+|`sportTelemetryPush(physicalId, frameId, dataId, value)` -> `true`
+|Das Paket wurde in EdgeTX angenommen, nicht dessen Empfang bestaetigt.
+
+|Uebergabe mit Parametern -> `false` / `nil`
+|Das Paket wurde nicht angenommen.
+|===
+
+Ein ausstehendes Paket wird nach etwa zwei Sekunden verworfen, wenn das Modul
+es nicht abnimmt. Ein wieder freier Puffer kann deshalb sowohl die Weitergabe
+an das Modul als auch einen Timeout bedeuten. Auch die Weitergabe an das Modul
+ist keine Bestaetigung der Zustellung ueber Funk oder beim MultiSwitch.
+
+Die physische Sensor-ID, beispielsweise `0`, und die Data-ID, beispielsweise
+`0x5100`, haben unterschiedliche Aufgaben: Erstere bestimmt beim PXX1-Pfad
+den passenden Poll; Letztere war fuer das fehlerhafte Modell-Sensor-Routing relevant.
+
+== PXX1: verpasste Polls
+
+Quellen: https://github.com/EdgeTX/edgetx/pull/8202[EdgeTX/edgetx#8202]
+und https://github.com/EdgeTX/edgetx/pull/8203[EdgeTX/edgetx#8203, Backport nach 2.12].
+
+XJT und R9M mit PXX1 uebernehmen das Lua-Paket nicht sofort. EdgeTX antwortet,
+wenn das Modul dessen physische ID auf der S.Port-Leitung abfragt und kein
+Sensor antwortet.
+
+`pxx1SportSensorPolling()` pruefte beim UART-Idle-Interrupt, ob noch genau
+zwei ungelesene Bytes im Empfangspuffer lagen. Die Telemetrieverarbeitung
+liest diesen Puffer jedoch alle 2 ms. Liest sie den Poll vor dem
+Idle-Interrupt, bleiben null oder ein Byte uebrig und der Poll wird verworfen.
+Die zeitlich gegeneinander driftenden Modul- und Senderzyklen erzeugen
+laengere Serien solcher Fehlentscheidungen.
+
+Auf dem dokumentierten GX15-/XJT-Pruefstand entstanden etwa alle 27 s
+Sendepausen von 3 bis 4 s. Das ist laenger als der Paket-Timeout.
+Der Fix prueft das Vorhandensein eines ausstehenden Pakets und die letzten
+empfangenen Bytes (`0x7E` und passende ID), unabhaengig vom Lesestand.
+
+Im 90-s-Vergleich wurden vorher etwa 90 % und nachher 100 % der relevanten
+Polls beantwortet; die mittlere Antwortrate stieg von 21,1 auf 24,0 pro Sekunde.
+Dabei war kein Empfaenger gebunden: Gemessen wurde die Leitung zwischen
+Sender und XJT, nicht die Zustellung ueber Funk. Der Test erfolgte auf H7;
+F4 wurde nicht auf Hardware geprueft.
+
+Der PR datiert die betroffene Logik auf EdgeTX 2.9.0
+(https://github.com/EdgeTX/edgetx/pull/3055[EdgeTX/edgetx#3055]).
+
+== PXX2: doppeltes Byte-Stuffing
+
+Quellen: https://github.com/EdgeTX/edgetx/pull/8209[EdgeTX/edgetx#8209]
+und https://github.com/EdgeTX/edgetx/pull/8210[EdgeTX/edgetx#8210, Backport nach 2.12].
+
+Ohne passenden Modell-Sensor speicherte `sportTelemetryPush()` das Paket
+mit S.Port-Byte-Stuffing und angehaengter CRC, auch fuer PXX2-Ziele.
+Der PXX2-Telemetrieframe kopiert aber die ersten acht Bytes als Rohdaten.
+Das Modul fuehrt das Byte-Stuffing anschliessend selbst aus.
+
+Enthaelt das Paket nach der physischen ID `0x7D` oder `0x7E`, werden diese
+Bytes dadurch doppelt escapet. Nachfolgende Bytes verschieben sich, und
+das letzte Wertbyte geht verloren. Das kann datenabhaengige Fehlfunktionen
+erklaeren, obwohl Lua die Uebergabe als erfolgreich meldet.
+
+Der Fix bestimmt zuerst das Ziel und verwendet fuer PXX2 rohe Paketdaten;
+fuer den S.Port-Leitungspfad bleibt das bisherige Byte-Stuffing erhalten.
+`accessTelemetryPush()` verwendete fuer PXX2 bereits Rohdaten.
+MPM ist von diesem konkreten Fehler nicht betroffen, weil EdgeTX dort
+das Byte-Stuffing vor der Moduluebergabe entfernt.
+
+Getestet wurde ein X10 mit internem ISRM, ACCESS- und D16-Empfaenger sowie
+gezielten Werten mit und ohne Escape-Bytes. Die Rekonstruktion des
+S.Port-Stroms aus Funkframes zeigte die Beschaedigung vor und korrekte
+Daten nach dem Fix. Externe ACCESS-Module wurden nicht auf Hardware getestet.
+
+== Falsches Routing durch Modell-Sensoren
+
+Quelle: https://github.com/EdgeTX/edgetx/pull/8218[EdgeTX/edgetx#8218].
+
+Findet die bisherige Implementierung im Modell einen Telemetriesensor mit
+der uebergebenen Data-ID, verwendet sie dessen Herkunft als Paketziel.
+Diese Logik stammt aus der ACCESS-Unterstuetzung von OpenTX 2.3.
+
+Seit der in EdgeTX 2.9.0 eingefuehrten Umstellung werden Sensoren aus
+S.Port/PXX1 und MPM mit Herkunft `0` gespeichert. Die Push-Funktion
+interpretiert dies als Empfaenger 0 des internen PXX2-Moduls, nicht als
+S.Port-Leitung. PXX1 und MPM nehmen dieses falsch adressierte Paket nicht ab.
+Die erste Uebergabe liefert `true`, weitere liefern waehrend der Belegung
+`false`, und das Paket laeuft nach zwei Sekunden ab.
+
+Auch ein einzelnes externes ACCESS-Modul kann betroffen sein:
+Die gespeicherte PXX2-Sensorherkunft enthaelt keinen Modulindex und kann
+deshalb faelschlich das interne Modul adressieren.
+
+Der Fix entfernt das Sensor-Routing und verwendet immer das modulbasierte
+Ziel: intern, falls S.Port unterstuetzt wird, sonst extern.
+Nach der im PR dokumentierten Analyse der untersuchten ISRM-/R9M-ACCESS-
+Firmwares bestimmt das Modul selbst den Uplink-Empfaenger; der im
+PXX2-Frame angegebene Empfaengerindex wird dort nicht ausgewertet.
+Diese Aussage ist auf die untersuchten Modulfirmwares begrenzt.
+
+Im X10-/externen-XJT-/X8R-Test verhinderte ein Modell-Sensor `5100`
+vor dem Fix jede Sendung; danach wurden trotz dieses Sensors
+19,4 Pakete/s ohne Ablauf beobachtet. Die Testfirmware enthielt auch
+die Fixes aus EdgeTX/edgetx#8202 und EdgeTX/edgetx#8209.
+
+Das Loeschen des passenden Sensors ist ein bekannter Workaround fuer
+diesen Routingfehler, aber keine Loesung fuer die anderen Fehler.
+EdgeTX/edgetx#8218 und EdgeTX/edgetx#8209 aendern benachbarte Stellen
+derselben Funktion und muessen beim Zusammenfuehren aufeinander abgestimmt werden.
+
+== MPM: Ringpuffer und Rueckstau
+
+Quelle: https://github.com/pascallanger/DIY-Multiprotocol-TX-Module/pull/1224[pascallanger/DIY-Multiprotocol-TX-Module#1224].
+
+Dieser PR behebt zwei Fehler im Radio-zu-Empfaenger-S.Port-Pfad fuer
+FrSkyX, FrSkyX2 und FrSkyA:
+
+* `SportQueue()` schrieb ohne Platzpruefung in den 64-Byte-Ringpuffer.
+  Bei zu schneller Zufuhr wurden noch ungesendete Bytes ueberschrieben.
+  Jetzt wird die tatsaechliche Paketlaenge nach Byte-Stuffing beruecksichtigt;
+  passt das neue Paket nicht vollstaendig hinein, wird es vollstaendig verworfen.
+* Das Statusbit `0x80` meldet knappen Pufferspeicher. EdgeTX haelt daraufhin
+  weitere Pakete zurueck. Bisher wurde das Setzen sofort, das Loeschen aber
+  erst mit dem naechsten periodischen Status gemeldet, bis zu 500 ms spaeter.
+  Jetzt werden beide Zustandswechsel zeitnah gemeldet, ohne bei jedem weiteren
+  Paket im gleichen Zustand erneut eine Statusmeldung zu erzwingen.
+
+Im dokumentierten FrSkyA-Pruefstand mit 16 Kanaelen, 4-in-1 und RX6R
+erreichte die Kombination beider Fixes bei Beachtung des Statusbits
+182 vollstaendig empfangene von 182 gesendeten Paketen und etwa 1145 B/s.
+Mit alleiniger Ueberlaufkorrektur waren es etwa 442 B/s.
+Ohne Beachtung des Statusbits gingen auch mit beiden Fixes unter Ueberlast
+ganze Pakete verloren, statt vorhandene Pakete zu beschaedigen.
+
+Diese Werte beschreiben den konkreten Pruefstand, keine allgemeine
+garantierte Paketrate fuer alle MPM-Protokolle.
+Eine Lua-Aenderung ersetzt die MPM-Firmwarekorrektur nicht.
+
+== Konsequenzen fuer Lua und MultiSwitch
+
+Das Beispiel `SCRIPTS/TELEMETRY/sportup.lua` zeigt das grundlegende Muster:
+
+[source,lua]
+----
+local free = sportTelemetryPush()
+if free == true then
+  local accepted = sportTelemetryPush(0, 0x31, 0x5100, value)
+  if accepted == true then
+    -- In EdgeTX angenommen; Zustellung ist noch nicht bestaetigt.
+  end
+end
+----
+
+Fuer einen produktiven Sender wie mswNG oder lvglMultiSwNG gilt:
+
+* Bei `false` aus der Bereitschaftsabfrage warten. Das ist kein fehlgeschlagener
+  Uebergabeversuch: ausstehender Zustand, Cursor und Retry-Zaehler bleiben erhalten.
+* Bei `nil` das nicht unterstuetzte Modul/Protokoll explizit melden.
+* Auch nach positiver Bereitschaftsabfrage den eigentlichen Push pruefen.
+  Nur bei dessen Annahme den Zustand als an EdgeTX uebergeben verbuchen.
+* Eine konfigurierte globale Paketpause bleibt eine zusaetzliche Begrenzung
+  zwischen tatsaechlichen Push-Versuchen, nicht zwischen reinen Statusabfragen.
+  Adressbezogene Wiederholintervalle ersetzen diese globale Pause nicht.
+* Wiederholungen koennen verlorene Zustandsupdates ausgleichen, liefern aber
+  ohne Anwendungsquittung keine Zustellgarantie. Fuer nicht-idempotente Befehle
+  sind moegliche Mehrfachausfuehrungen gesondert zu beruecksichtigen.
+
+Beim XJT wird eine physische ID in der normalen Runde etwa alle 336 ms
+abgefragt; bei fortlaufend beantworteten Polls etwa alle 24 ms.
+Eine starre 200-ms-Zufuhr kann deshalb die schnelle Pollfolge verlieren.
+Bereitschaftsgesteuertes Nachliefern kann den schnellen Pfad besser ausnutzen,
+ist aber keine universelle Forderung, MultiSwitch-Zustaende mit maximaler Rate
+zu wiederholen.
+
+ISRM/PXX2 nimmt Pakete dagegen schnell vom EdgeTX-Puffer ab. Ein freier
+EdgeTX-Slot sagt hier nichts Verlaessliches ueber freien Platz im Modul
+oder die aktuelle Funkkapazitaet aus; eine eigene angemessene Ratenbegrenzung
+bleibt erforderlich. Das lokale `sportup.lua` nennt dazu Beobachtungen,
+die nicht als garantierte Modulgrenzen zu verstehen sind.
+
+Seine Anzeige `sent` zaehlt schnelle Pufferfreigaben, keine bestaetigten
+Empfaengerzustellungen. Ebenso ist die dortige Timeout-Erkennung anhand der
+beobachteten Wartezeit nur eine Diagnoseheuristik.
+
+Das Bereitschafts-/Annahmemuster ist auch fuer `crossfireTelemetryPush()`
+relevant. Die hier beschriebenen S.Port-Firmwarefehler und Polling-Raten
+lassen sich dagegen nicht auf CRSF uebertragen.
+
+== Integrationsstand
+
+[cols="2,1,2",options="header"]
+|===
+|PR |Status am 05.12.2026 |Ziel / Bedeutung
+
+|EdgeTX/edgetx#8202
+|Offen
+|PXX1-Poll-Fix fuer `main`
+
+|EdgeTX/edgetx#8203
+|Offen
+|PXX1-Poll-Fix fuer `2.12`
+
+|EdgeTX/edgetx#8209
+|Offen
+|PXX2-Rohdaten-Fix fuer `main`
+
+|EdgeTX/edgetx#8210
+|Offen
+|PXX2-Rohdaten-Fix fuer `2.12`
+
+|EdgeTX/edgetx#8218
+|Offen
+|Sensor-Routing-Fix fuer `main`
+
+|pascallanger/DIY-Multiprotocol-TX-Module#1224
+|Gemergt am 04.12.2026
+|MPM-Pufferschutz und zeitnahe Statusfreigabe
+|===
+
+Ein offener PR ist noch kein Bestandteil einer regulaeren EdgeTX-Version.
+Ebenso belegt der MPM-Merge allein nicht, dass der Fix bereits in einer
+veroeffentlichten und installierten Modulfirmware enthalten ist.
+Die Messwerte oben stammen aus den PR-Beschreibungen; sie sind keine
+eigene Verifikation auf der konkreten MultiSwitch-Anlage.
