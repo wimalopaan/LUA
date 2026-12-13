@@ -112,6 +112,14 @@ image::.images/w2.png[Bedienseite mit verschiedenen Elementarten und Exklusivgru
   Schalters bleiben frei. Die Auswahl blendet reservierte Positionen aus;
   Anwenden, Laden und Importieren prüfen die Zuordnungen ebenfalls.
   Bestehende Tabs ohne Anwahlschalter bleiben unverändert bedienbar.
+* Ist ein anpassbarer Schalter mit LED (z. B. `SW1` bis `SW6` am TX16S MK3)
+  als Anwahlschalter zugeordnet, zeigt seine LED den Tab an: Der sichtbare Tab
+  leuchtet grün, die übrigen zugeordneten Schalter grau (`0x404040`).
+  Die LEDs werden auf der Bedienseite im Vollbild aktualisiert. Voraussetzung
+  ist `setCFSLedColor` (z. B. EdgeTX 2.12.6) und im Modell unter
+  `Anpassbare Schalter` die Option `Lua darf überschr.` für AN- und AUS-Farbe.
+  Empfohlen ist der Typ `Taster` ohne Gruppe. Andere Schalter wählen den Tab
+  weiterhin an, ändern aber keine LED.
 * `Tab Einstellungen` zeigt eine kompakte Elementliste mit Name,
   Adresse/Ausgang und `Bearbeiten`-Button nebeneinander in einer Zeile.
   Weicht die effektive Elementadresse von der Standardadresse des Tabs ab,

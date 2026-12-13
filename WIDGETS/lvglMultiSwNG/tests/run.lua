@@ -120,6 +120,7 @@ local function reset()
         end
     end
     setVirtualSwitch, activateVirtualSwitch = nil, nil
+    setCFSLedColor, getSourceIndex, getSwitchInfo = nil, nil, nil
     getValue = function() return quality end
     model = {getInfo = function() return {name = "Model/1"} end}
     local directories = {}
@@ -4746,6 +4747,84 @@ test("Tab selection uses only rising edges, keeps manual navigation and ignores 
     render(app, view)
     equal(view.tab, 1)
     equal(app.tabs[1].name, "Tab 1", "Displayed switch names must not modify stored tab names")
+end)
+
+test("Function switch LEDs follow the visible tab and release removed assignments", function()
+    local data = config.defaults()
+    for id = 1, 3 do
+        data.tabs[id] = {kind = "tab", id = id, name = "Tab " .. id, address = id - 1,
+                         columns = 2, height = 0, selectSwitch = id}
+    end
+    data.tabs[4] = {kind = "tab", id = 4, name = "Tab 4", address = 3, columns = 2, height = 0, selectSwitch = 0}
+    local up = "\226\134\145"
+    local down = "\226\134\147"
+    getSwitchName = function(index) return ({"SW1" .. up, "SW2" .. up, "SW3" .. up, "SD" .. down})[index] end
+    local sourceIds = {SW1 = 11, SW2 = 12, SW3 = 13, SD = 4}
+    getSourceIndex = function(name) return sourceIds[name] end
+    getSwitchInfo = function(source) return {isCustomisableSwitch = source > 10} end
+    local leds, calls = {}, 0
+    setCFSLedColor = function(name, r, g, b)
+        calls = calls + 1
+        -- Any name that is not a function switch would end up on SW1 here.
+        if not string.match(name, "^SW%d$") then name = "SW1" end
+        leds[name] = r and (r .. "," .. g .. "," .. b) or nil
+        return true
+    end
+    finish(storage.save("tab-leds.a.lua", data, 1), storage.stepSave)
+    local app = appInstance("tab-leds")
+    ready(app)
+    equal(app.tableds.ledName(-2), "SW2", "Inverted positions must use the plain switch name")
+    equal(app.tableds.ledName(0), nil)
+    local view = {zone = {w = 480, h = 272}, app = app, tab = 1, page = "control"}
+    render(app, view)
+    equal(leds.SW1, "0,255,0")
+    equal(leds.SW2, "64,64,64")
+    equal(leds.SW3, "64,64,64")
+    local before = calls
+    render(app, view)
+    equal(calls, before, "Unchanged tabs must not rewrite LED colours")
+    view.uiJob.page.params.nextButton.press()
+    render(app, view)
+    equal(view.tab, 2)
+    equal(leds.SW1, "64,64,64")
+    equal(leds.SW2, "0,255,0")
+    switches[3] = true
+    render(app, view)
+    equal(view.tab, 3, "A switch edge must select its tab")
+    equal(leds.SW3, "0,255,0")
+    equal(leds.SW2, "64,64,64")
+    view.uiJob.page.params.nextButton.press()
+    render(app, view)
+    equal(view.tab, 4)
+    equal(leds.SW1 .. leds.SW2 .. leds.SW3, "64,64,6464,64,6464,64,64", "A tab without switch shows the base colour on every assigned LED")
+    local ordinary = config.copy(app.tabs[4])
+    ordinary.selectSwitch = 4
+    assert(commit(app, "tab", ordinary))
+    render(app, view)
+    equal(app.tableds.ledName(4), nil, "Ordinary switches have no LED")
+    equal(leds.SW1, "64,64,64", "An ordinary switch must not light the first function switch")
+    for _ = 1, 3 do
+        view.uiJob.page.params.prevButton.press()
+        render(app, view)
+    end
+    equal(view.tab, 1)
+    equal(leds.SW1, "0,255,0", "An ordinary switch must not overwrite the first function switch")
+    for _ = 1, 3 do
+        view.uiJob.page.params.nextButton.press()
+        render(app, view)
+    end
+    equal(view.tab, 4)
+    local tab = config.copy(app.tabs[3])
+    tab.selectSwitch = 0
+    assert(commit(app, "tab", tab))
+    render(app, view)
+    equal(leds.SW3, nil, "A removed assignment must cancel its override")
+    app.tableds.release()
+    equal(next(leds), nil, "Release must cancel every override")
+    setCFSLedColor = nil
+    view.uiJob.page.params.prevButton.press()
+    render(app, view)
+    equal(view.tab, 3, "Radios without LED API keep working")
 end)
 
 test("Unavailable tab switches report errors and recover without creating a false edge", function()

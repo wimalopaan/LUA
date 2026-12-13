@@ -53,6 +53,11 @@ Die Fußzeile ist bei Bedarf durch Scrollen erreichbar.
 * `Schalter setzen` im Elementeditor kann lokale Schalter zuordnen.
   Logische Schalter `L01` bis `L64` müssen im Modell bereits als `Sticky`
   eingerichtet sein.
+* Ein `Anwahlschalter` im Tab-Editor wählt den Tab per Schalter an. Bei
+  anpassbaren Schaltern mit LED (z. B. `SW1` bis `SW6` am TX16S MK3) leuchtet
+  die LED des sichtbaren Tabs grün, die übrigen zugeordneten grau. Dafür im
+  Modell unter `Anpassbare Schalter` `Lua darf überschr.` für AN- und
+  AUS-Farbe aktivieren.
 
 Physische Eingänge und Übertragung laufen auch außerhalb des Vollbilds
 weiter. Fehlermeldungen im Status beachten; nach einem Speicherfehler

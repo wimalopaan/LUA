@@ -53,6 +53,11 @@ Scroll to reach the footer if necessary.
 * `Set switch` in the control editor can assign local switches.
   Logical switches `L01` through `L64` must already be configured
   as `Sticky` in the model.
+* A `Selection switch` in the tab editor selects the tab with a switch. For
+  customisable switches with LED (e.g. `SW1` to `SW6` on the TX16S MK3) the
+  LED of the visible tab is green, the other assigned ones are grey. Enable
+  `Allow Lua override` for the ON and OFF colour under `Customizable
+  Switches` in the model.
 
 Physical inputs and transmission continue outside fullscreen.
 Watch status errors; changes remain unsaved after a storage failure.

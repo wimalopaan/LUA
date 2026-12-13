@@ -109,6 +109,13 @@ image::.images/w2.png[Operating page with different control types and exclusive 
   same physical switch remain available. Reserved positions are omitted from
   the picker; apply, load and import also validate assignments.
   Existing tabs without an assignment retain their previous behavior.
+* If a customisable switch with LED (e.g. `SW1` to `SW6` on the TX16S MK3)
+  is the selection switch, its LED shows the tab: the visible tab is green,
+  the other assigned switches are grey (`0x404040`). LEDs are updated on the
+  operating page in fullscreen. This needs `setCFSLedColor` (e.g. EdgeTX
+  2.12.6) and `Allow Lua override` for the ON and OFF colour of the switch
+  under `Customizable Switches` in the model. Type `Toggle` without a group is
+  recommended. Other switches still select tabs but never change an LED.
 * `Tab settings` shows a compact control list with the name,
   address/output and an `Edit` button side by side in each row.
   If a control's effective address differs from the tab's default address,
