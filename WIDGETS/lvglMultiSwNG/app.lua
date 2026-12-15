@@ -48,6 +48,9 @@ function app.operationStatus()
         local error = t("Tab switch unavailable: %s", detail)
         status = status and (status .. "; " .. error) or error
     end
+    if app.callbackError then
+        status = status and (status .. "; " .. app.callbackError) or app.callbackError
+    end
     status = status or t("Outputs ready")
     if progress then status = progress .. "; " .. status end
     if app.sender.notice then return status .. "; " .. app.sender.notice end
@@ -375,6 +378,46 @@ local function tabInputs()
     end
 end
 
+local function loadCallbacks()
+    local name = "user_callbacks.lua"
+    local path = app.dir .. name
+    local file, err, code = io.open(path, "r")
+    if not file then
+        if code ~= 2 and not (code == nil and type(fstat) == "function" and fstat(path) == nil) then
+            app.callbackError = t("Cannot load %s: %s", name, tostring(err))
+        end
+        return
+    end
+    io.close(file)
+    local script
+    script, err = loadScript(path, "t")
+    if not script then
+        app.callbackError = t("Cannot load %s: %s", name, tostring(err))
+        return
+    end
+    local ok, callbacks = pcall(script)
+    if not ok then
+        app.callbackError = t("Cannot load %s: %s", name,
+                              type(callbacks) == "string" and callbacks or type(callbacks))
+    elseif type(callbacks) ~= "table" then
+        app.callbackError = t("%s must return a table", name)
+    else
+        local callback = rawget(callbacks, "onTabChanged")
+        if callback == nil or type(callback) == "function" then
+            app.tabChangedCallback = callback
+        else
+            app.callbackError = t("%s.onTabChanged must be a function", name)
+        end
+    end
+end
+
+function app.notifyTabChanged(oldId, newId, source)
+    if not app.tabChangedCallback then return end
+    local ok, err = pcall(app.tabChangedCallback, {oldTabId = oldId, newTabId = newId, source = source})
+    if ok then app.callbackError = nil
+    else app.callbackError = t("onTabChanged failed: %s", type(err) == "string" and err or type(err)) end
+end
+
 function app.tick()
     local now = getTime()
     if app.lastTick == now then return end
@@ -395,11 +438,12 @@ function app.tick()
         end
         app[name] = result
         app.moduleIndex = app.moduleIndex + 1
-        if app.moduleIndex > #app.modules then
-            app.physical = {}
-            app.phase = "files"
-            app.loads = {a = app.storage.load(app.path .. ".a.lua"), b = app.storage.load(app.path .. ".b.lua")}
-        end
+        if app.moduleIndex > #app.modules then app.phase = "callbacks" end
+    elseif app.phase == "callbacks" then
+        loadCallbacks()
+        app.physical = {}
+        app.phase = "files"
+        app.loads = {a = app.storage.load(app.path .. ".a.lua"), b = app.storage.load(app.path .. ".b.lua")}
     elseif app.phase == "files" then
         if not app.loads.a.done then app.storage.stepLoad(app.loads.a)
         elseif not app.loads.b.done then app.storage.stepLoad(app.loads.b)

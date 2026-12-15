@@ -4748,6 +4748,89 @@ test("Tab selection uses only rising edges, keeps manual navigation and ignores 
     equal(app.tabs[1].name, "Tab 1", "Displayed switch names must not modify stored tab names")
 end)
 
+local function installUserCallbacks(env)
+    local path = root .. "user_callbacks.lua"
+    local loader, count = loadScript, 0
+    loadScript = function(filename, mode)
+        if filename ~= path then return loader(filename, mode) end
+        count = count + 1
+        return load(fs[path], path, mode, env or _G)
+    end
+    return path, function() return count end
+end
+
+test("User tab callback receives only actual control view changes and recovers from an error", function()
+    local events, view = {}, nil
+    local path, loadCount = installUserCallbacks({
+        record = function(event)
+            events[#events + 1] = table.concat({event.oldTabId, event.newTabId, event.source, view.tab}, ":")
+            if #events == 1 then error("user error") end
+        end,
+    })
+    fs[path] = [[
+        return {onTabChanged = function(event)
+            record(event)
+        end}
+    ]]
+    local data = config.defaults()
+    data.tabs[2] = config.copy(data.tabs[1])
+    data.tabs[2].id, data.tabs[2].address, data.tabs[2].selectSwitch = 5, 1, 2
+    finish(storage.save("callback.a.lua", data, 1), storage.stepSave)
+    local app = appInstance("callback")
+    view = {zone = {w = 480, h = 272}, app = app, page = "control"}
+    ready(app)
+    render(app, view)
+    equal(#events, 0)
+    view.uiJob.page.params.nextButton.press()
+    render(app, view)
+    equal(view.tab, 5)
+    contains(app.operationStatus(), "onTabChanged failed:")
+    contains(app.operationStatus(), "user error")
+    switches[2] = true -- This tab is already selected.
+    render(app, view)
+    equal(#events, 1)
+    view.uiJob.page.params.prevButton.press()
+    render(app, view)
+    assert(not string.find(app.operationStatus(), "onTabChanged failed:", 1, true))
+    switches[2] = false
+    render(app, view)
+    switches[2] = true
+    render(app, view)
+    view.page, view.renderRevision = "tab", nil
+    render(app, view)
+    view.uiJob.page.params.prevButton.press()
+    render(app, view)
+    equal(view.tab, 1)
+    equal(table.concat(events, ","), "1:5:manual:5,5:1:manual:1,1:5:switch:5")
+    equal(loadCount(), 1)
+end)
+
+test("Optional user callback file may be absent and reports invalid scripts without blocking startup", function()
+    local path, loadCount = installUserCallbacks()
+    local app = appInstance("no-callback")
+    ready(app)
+    equal(app.phase, "ready", app.error)
+    equal(loadCount(), 0)
+    assert(not app.callbackError)
+    for index, case in ipairs({
+        {"return", "must return a table"},
+        {"return {onTabChanged = true}", "onTabChanged must be a function"},
+        {"return {", "Cannot load user_callbacks.lua"},
+        {"error('initialization failed')", "initialization failed"},
+    }) do
+        fs[path] = case[1]
+        app = appInstance("bad-callback-" .. index)
+        ready(app)
+        equal(app.phase, "ready", app.error)
+        contains(app.operationStatus(), case[2])
+    end
+    fs[path] = "return {}"
+    app = appInstance("empty-callback")
+    ready(app)
+    equal(app.phase, "ready")
+    assert(not app.callbackError)
+end)
+
 test("Unavailable tab switches report errors and recover without creating a false edge", function()
     local data = config.defaults()
     data.tabs[1].selectSwitch = 4

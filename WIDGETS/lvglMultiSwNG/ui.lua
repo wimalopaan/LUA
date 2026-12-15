@@ -162,9 +162,12 @@ local function edit(view, kind, record)
     navigate(view, "editor")
 end
 
-local function selectTab(view, id)
+local function selectTab(view, id, source)
+    local previous = view.tab
+    if previous == id then return end
     release(view)
     view.tab, view.renderRevision = id, nil
+    if view.page == "control" then app.notifyTabChanged(previous, id, source) end
 end
 
 local function switchName(index)
@@ -867,7 +870,7 @@ local function pageHeader(view, job)
             return {
                 active = active,
                 press = function()
-                    if active() then selectTab(view, tabs[target].id) end
+                    if active() then selectTab(view, tabs[target].id, "manual") end
                     return 0
                 end,
             }
@@ -1153,8 +1156,8 @@ function M.refresh(view)
         view.tabSelectionSeen = serial
         if seen ~= nil and full and view.full and view.page == "control"
             and app.phase == "ready" and not view.pending and not app.prepare
-            and app.tabs[app.tabSelection] and view.tab ~= app.tabSelection then
-            selectTab(view, app.tabSelection)
+            and app.tabs[app.tabSelection] then
+            selectTab(view, app.tabSelection, "switch")
         end
     end
     if view.page == "import" and view.importScan and not view.importScan.done then

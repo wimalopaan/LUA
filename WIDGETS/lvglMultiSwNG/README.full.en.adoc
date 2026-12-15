@@ -190,6 +190,32 @@ Manual control heights remain unchanged.
 Spacing inside the three-position button group and on settings pages
 is unaffected.
 
+=== Custom callbacks
+
+An optional `/WIDGETS/lvglMultiSwNG/user_callbacks.lua` file can return a table
+of callbacks. It is loaded once when the widget initializes for each model.
+Reload the widget after edits (for example, by restarting the radio).
+
+[source,lua]
+----
+return {
+    onTabChanged = function(event)
+        print(event.oldTabId, event.newTabId, event.source)
+    end,
+}
+----
+
+`onTabChanged` runs after an actual tab change in the control view.
+`oldTabId` and `newTabId` are numeric tab IDs; `source` is `"manual"` for
+arrow navigation or `"switch"` for the selection switch. Opening or redrawing
+the view and browsing tabs in the settings do not trigger the callback.
+Each widget view that changes tabs triggers the callback separately.
+
+Load and runtime errors appear in the operating status without blocking
+tab changes. After a runtime error, the callback is called again on the
+next tab change. Only run code you trust and keep callbacks short:
+they run synchronously and are not sandboxed.
+
 == Settings pages
 
 The standard header uses the monochrome wimalopaan logo on the left as its back icon.

@@ -195,6 +195,34 @@ Manuell eingestellte Elementhöhen bleiben unverändert. Die inneren Abstände
 der 3-Positions-Tastengruppe und die Abstände auf den Einstellungsseiten
 bleiben unverändert.
 
+=== Eigene Callbacks
+
+Optional kann `/WIDGETS/lvglMultiSwNG/user_callbacks.lua` eine Tabelle mit
+Callbacks zurückgeben. Die Datei wird einmal beim Initialisieren des Widgets
+für jedes Modell geladen. Nach Änderungen das Widget neu laden (z. B. den
+Sender neu starten).
+
+[source,lua]
+----
+return {
+    onTabChanged = function(event)
+        print(event.oldTabId, event.newTabId, event.source)
+    end,
+}
+----
+
+`onTabChanged` läuft nach einem tatsächlichen Tabwechsel in der Bedienansicht.
+`oldTabId` und `newTabId` sind die numerischen Tab-IDs, `source` ist
+`"manual"` für die Navigation per Pfeiltaste oder `"switch"` für den
+Anwahlschalter. Die Erstanzeige, ein Neuaufbau der Ansicht und das Blättern
+in den Tab-Einstellungen lösen keinen Callback aus. Jede Widget-Ansicht,
+die den Tab wechselt, löst den Callback separat aus.
+
+Lade- und Laufzeitfehler erscheinen im Betriebsstatus, ohne den Tabwechsel
+zu verhindern. Nach einem Laufzeitfehler wird der Callback beim nächsten
+Wechsel wieder aufgerufen. Nur vertrauenswürdigen Code eintragen und
+Callbacks kurz halten: Sie laufen synchron und nicht in einer Sandbox.
+
 == Einstellungsseiten
 
 Die Standard-Kopfzeile verwendet links das einfarbige wimalopaan-Logo als
