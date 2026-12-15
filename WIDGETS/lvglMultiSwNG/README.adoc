@@ -85,6 +85,12 @@ mit unveränderten Namen nach `models/` verschieben.
 `Global` → `Konfiguration importieren` kopiert die NG-Konfiguration eines
 anderen Modells nach Bestätigung; EdgeTX-Modelleinstellungen werden nicht kopiert.
 
+Bestehende `lvglMultiSwNG`-Konfigurationen lassen sich mit dem externen
+https://mnorden81.github.io/lvglmultisw-to-ng/editor.html[Browser-Editor von mnorden81]
+am PC bearbeiten, etwa um Tabs, Schaltflächen und Farben anzupassen.
+Chrome und Edge können direkt auf die SD-Karte schreiben. EdgeTX-Modelldateien
+und zugewiesene Schalter und Quellen bleiben unverändert.
+
 Für alte `lvglMultiSw`-Konfigurationen gibt es das externe
 https://mnorden81.github.io/lvglmultisw-to-ng/[Konvertierungswerkzeug von mnorden81]
 (https://github.com/mnorden81/lvglmultisw-to-ng[Quellcode und Anleitung]).

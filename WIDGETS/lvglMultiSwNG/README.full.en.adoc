@@ -654,6 +654,14 @@ otherwise the model name.
 When the model name is used, renaming it selects a different file pair.
 The previous MultiSwitch configuration is neither loaded nor overwritten.
 
+=== Editing NG configurations on a PC
+
+Use the external
+https://mnorden81.github.io/lvglmultisw-to-ng/editor.html[browser editor by mnorden81]
+to edit existing `lvglMultiSwNG` configurations on a PC, for example to adjust
+tabs, buttons, and colors. Chrome and Edge can write directly to the SD card.
+EdgeTX model files and switch and source assignments remain unchanged.
+
 [[migration-old-widget]]
 === Converting the old widget's configuration
 

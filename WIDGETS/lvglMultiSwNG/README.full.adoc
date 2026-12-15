@@ -649,6 +649,14 @@ sonst der Modellname. Bei Verwendung des Modellnamens führt Umbenennen
 zu einem anderen Dateipaar.
 Die bisherige MultiSwitch-Konfiguration wird weder geladen noch überschrieben.
 
+=== NG-Konfiguration am PC bearbeiten
+
+Bestehende `lvglMultiSwNG`-Konfigurationen lassen sich mit dem externen
+https://mnorden81.github.io/lvglmultisw-to-ng/editor.html[Browser-Editor von mnorden81]
+am PC bearbeiten, etwa um Tabs, Schaltflächen und Farben anzupassen.
+Chrome und Edge können direkt auf die SD-Karte schreiben. EdgeTX-Modelldateien
+und zugewiesene Schalter und Quellen bleiben unverändert.
+
 [[migration-old-widget]]
 === Konfiguration des alten Widgets konvertieren
 
