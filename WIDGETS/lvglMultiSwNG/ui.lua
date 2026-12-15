@@ -1177,6 +1177,9 @@ function M.refresh(view)
         end
         return
     end
+    if view.uiReady and view.page == "control" and app.phase == "ready" and app.tabs[view.tab] then
+        app.tableds.show(view.tab)
+    end
     if view.uiReady and full and view.page == "control" and app.data then
         local list = app.visibleControls[view.tab]
         for _ = 1, math.min(8, #list) do
